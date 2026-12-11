@@ -528,6 +528,36 @@
                 <div class="mt-2" :class="pan115Qr.error ? 'text-danger' : 'text-muted'" style="font-size: 0.85rem;">{{ pan115Qr.status }}</div>
               </div>
               <input type="text" class="form-control" v-model="formData.cookie_115" placeholder="扫码成功后自动填入，或手动粘贴 115 Cookie">
+              <div class="row mt-2">
+                <div class="col-md-4 mb-2">
+                  <div class="input-group" title="全局限频。值越大越稳，值越小越快。建议 0.25~0.6 秒">
+                    <div class="input-group-prepend">
+                      <span class="input-group-text">API 最小间隔</span>
+                    </div>
+                    <input type="number" class="form-control no-spinner" min="0.05" max="2" step="0.05" v-model.number="formData.api_115_rate_limit_seconds">
+                    <div class="input-group-append"><span class="input-group-text">秒</span></div>
+                  </div>
+                </div>
+                <div class="col-md-4 mb-2">
+                  <div class="input-group" title="115 目录列表缓存时长。设为 0 表示每次都直连 115">
+                    <div class="input-group-prepend">
+                      <span class="input-group-text">目录缓存</span>
+                    </div>
+                    <input type="number" class="form-control no-spinner" min="0" max="3600" step="1" v-model.number="formData.api_115_list_cache_ttl_seconds">
+                    <div class="input-group-append"><span class="input-group-text">秒</span></div>
+                  </div>
+                </div>
+                <div class="col-md-4 mb-2">
+                  <div class="input-group" title="同一文件的 115 下载地址缓存时长。设为 0 表示每次重新解析">
+                    <div class="input-group-prepend">
+                      <span class="input-group-text">下载链接缓存</span>
+                    </div>
+                    <input type="number" class="form-control no-spinner" min="0" max="600" step="1" v-model.number="formData.api_115_download_url_cache_ttl_seconds">
+                    <div class="input-group-append"><span class="input-group-text">秒</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="text-muted" style="font-size: 0.85rem;">默认与 115-media-hub 相同：接口至少间隔 0.35 秒，目录列表缓存 60 秒，下载链接缓存 20 秒。间隔调大、缓存调长，能减少重复请求。</div>
             </div>
 
             <div class="row title" title="设置任务的定时、延迟规则与执行周期模式，查阅Wiki了解详情">
@@ -3421,6 +3451,9 @@
           cookie: [],
           cookie_115: "",
           cookie_115_app: "wechatmini",
+          api_115_rate_limit_seconds: 0.35,
+          api_115_list_cache_ttl_seconds: 60,
+          api_115_download_url_cache_ttl_seconds: 20,
           push_config: {},
           push_notify_type: 'full',
           media_servers: {},
@@ -9623,6 +9656,15 @@
               // 确保剧集识别模式存在
               if (!config_data.episode_patterns) {
                 config_data.episode_patterns = [];
+              }
+              if (config_data.api_115_rate_limit_seconds === undefined || config_data.api_115_rate_limit_seconds === null || config_data.api_115_rate_limit_seconds === "") {
+                config_data.api_115_rate_limit_seconds = 0.35;
+              }
+              if (config_data.api_115_list_cache_ttl_seconds === undefined || config_data.api_115_list_cache_ttl_seconds === null || config_data.api_115_list_cache_ttl_seconds === "") {
+                config_data.api_115_list_cache_ttl_seconds = 60;
+              }
+              if (config_data.api_115_download_url_cache_ttl_seconds === undefined || config_data.api_115_download_url_cache_ttl_seconds === null || config_data.api_115_download_url_cache_ttl_seconds === "") {
+                config_data.api_115_download_url_cache_ttl_seconds = 20;
               }
               this.normalizeTaskSettings(config_data.task_settings || (config_data.task_settings = {}));
               if (config_data.task_settings.search_preferred_sharers === undefined) {

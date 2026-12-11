@@ -2322,6 +2322,46 @@ def index():
 # 已移除图片代理逻辑（测试版不再需要跨域代理）
 
 
+def _clamp_115_rate_limit_seconds(value, fallback=0.35):
+    try:
+        raw = float(fallback if value is None or value == "" else value)
+    except (TypeError, ValueError):
+        raw = float(fallback)
+    return max(0.05, min(2.0, raw))
+
+
+def _clamp_115_list_cache_ttl_seconds(value, fallback=60):
+    try:
+        raw = int(float(fallback if value is None or value == "" else value))
+    except (TypeError, ValueError):
+        raw = int(fallback)
+    return max(0, min(3600, raw))
+
+
+def _clamp_115_download_url_cache_ttl_seconds(value, fallback=20):
+    try:
+        raw = int(float(fallback if value is None or value == "" else value))
+    except (TypeError, ValueError):
+        raw = int(fallback)
+    return max(0, min(600, raw))
+
+
+def ensure_115_risk_settings(data):
+    """补齐并校正 115 防风控设置，默认值与 115-media-hub 一致。"""
+    if not isinstance(data, dict):
+        return data
+    data["api_115_rate_limit_seconds"] = _clamp_115_rate_limit_seconds(
+        data.get("api_115_rate_limit_seconds", 0.35)
+    )
+    data["api_115_list_cache_ttl_seconds"] = _clamp_115_list_cache_ttl_seconds(
+        data.get("api_115_list_cache_ttl_seconds", 60)
+    )
+    data["api_115_download_url_cache_ttl_seconds"] = _clamp_115_download_url_cache_ttl_seconds(
+        data.get("api_115_download_url_cache_ttl_seconds", 20)
+    )
+    return data
+
+
 # 获取配置数据
 @app.route("/data")
 def get_data():
@@ -2418,6 +2458,7 @@ def get_data():
         data["cookie_115"] = ""
     if "cookie_115_app" not in data:
         data["cookie_115_app"] = "wechatmini"
+    ensure_115_risk_settings(data)
 
     # 初始化搜索来源默认结构
     if "source" not in data or not isinstance(data.get("source"), dict):
@@ -2783,6 +2824,7 @@ def update():
             config_data['performance']['cloud_unarchive_timeout_seconds'] = 100
         config_data['performance'].setdefault('backup_enabled', True)
         config_data['performance'].setdefault('backup_max_count', 4)
+    ensure_115_risk_settings(config_data)
     Config.write_json(CONFIG_PATH, config_data)
     # 更新session token，确保当前会话在用户名密码更改后仍然有效
     session["token"] = get_login_token()
