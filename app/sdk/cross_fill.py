@@ -1099,8 +1099,9 @@ def execute_job(job, account, cookie_115, settings, store, download=None, upload
             report("done", result.get("message") or "完成", 100)
         finally:
             _end_upload()
-        remover = remove_source or (lambda acc, item: _delete_quark_source(acc, item.get("quark_fid")))
-        remover(account, job)
+        if not job.get("keep_source"):
+            remover = remove_source or (lambda acc, item: _delete_quark_source(acc, item.get("quark_fid")))
+            remover(account, job)
         return store.get(job_id)
     except UploadRateLimited as exc:
         store.set_pause(time.time() + int(settings["backoff_seconds"]))

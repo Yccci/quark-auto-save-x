@@ -1518,6 +1518,22 @@
                       </datalist>
                     </div>
                   </div>
+                  <div v-if="taskProviderOf(task) !== '115'" class="form-group row" title="转存并重命名完成后，把这次的新文件下载并上传到这个 115 路径。默认和保存路径相同">
+                    <label class="col-sm-2 col-form-label">跨盘同步</label>
+                    <div class="col-sm-10">
+                      <div class="input-group">
+                        <div class="input-group-prepend">
+                          <div class="input-group-text">
+                            <input type="checkbox" v-model="task.cross_sync" @change="onCrossSyncToggle(task)">
+                          </div>
+                        </div>
+                        <input type="text" class="form-control" v-model="task.cross_sync_path" placeholder="默认和保存路径相同" @input="markCrossSyncPathManual(task)">
+                        <div class="input-group-append">
+                          <button class="btn btn-outline-secondary" type="button" @click="showCrossSyncPathSelect(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="从 115 网盘选择文件夹"><i class="bi bi-folder"></i></button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                   <div v-if="taskProviderOf(task) === '115'" class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件">
                     <label class="col-sm-2 col-form-label">清晰度</label>
                     <div class="col-sm-10">
@@ -2639,7 +2655,7 @@
           <div class="modal-header">
             <h5 class="modal-title" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">
               <span v-if="fileSelect.previewRegex" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">{{ namingModeLabel(previewNamingTask()) }}预览</span>
-              <span v-else-if="fileSelect.selectDir" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">选择{{fileManager.extract.selectExtractFolderMode ? '解压到的' : (fileSelect.moveMode ? '移动到的' : (fileSelect.selectShare ? '需转存的' : '保存到的'))}}文件夹</span>
+              <span v-else-if="fileSelect.selectDir" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">选择{{fileManager.extract.selectExtractFolderMode ? '解压到的' : (fileSelect.moveMode ? '移动到的' : (fileSelect.crossSyncPath ? '同步到的' : (fileSelect.selectShare ? '需转存的' : '保存到的')))}}文件夹</span>
               <span v-else style="font-weight: 600; font-family: inherit; letter-spacing: normal;">选择起始文件</span>
               <div v-if="modalLoading" class="spinner-border spinner-border-sm m-1" role="status"></div>
             </h5>
@@ -2811,7 +2827,7 @@
                       <td class="col-size" v-if="file.dir" style="vertical-align: top;">{{ file.include_items }} 项</td>
                       <td class="col-size" v-else style="vertical-align: top;">{{file.size | size}}</td>
                       <td class="col-date" style="vertical-align: top;">{{ formatDate(file.updated_at) }}</td>
-                      <td class="col-action file-select-action-cell" v-if="!fileSelect.selectShare && !fileSelect.moveMode" style="vertical-align: top;">
+                      <td class="col-action file-select-action-cell" v-if="!fileSelect.selectShare && !fileSelect.moveMode && !fileSelect.crossSyncPath" style="vertical-align: top;">
                         <span class="file-select-action-links" :class="{'file-select-action-links-hidden': isSavepathSelectModal() && !showFileSelectDeleteLinks(file)}">
                           <a @click.stop.prevent="deleteSelectedFiles(file.fid, file.file_name, file.dir)" style="cursor: pointer;">删除文件</a>
                           <a @click.stop.prevent="deleteSelectedFiles(file.fid, file.file_name, file.dir, true)" style="cursor: pointer; margin-left: 10px;">删除文件和记录</a>
@@ -2848,11 +2864,12 @@
             <button type="button" class="btn btn-primary btn-sm" @click="selectCurrentFolder()">
               <span v-if="fileManager.extract.selectExtractFolderMode">解压到当前文件夹</span>
               <span v-else-if="fileSelect.moveMode">移动到当前文件夹</span>
+              <span v-else-if="fileSelect.crossSyncPath">同步到当前文件夹</span>
               <span v-else>{{fileSelect.selectShare ? '转存当前文件夹' : '保存到当前文件夹'}}</span>
             </button>
             <button type="button" class="btn btn-primary btn-sm" v-if="fileSelect.moveMode" @click="moveFilesToCurrentFolder(true)"><span class="btn-text">移动并前往当前文件夹</span></button>
-            <button type="button" class="btn btn-primary btn-sm" v-if="!fileSelect.selectShare && !fileSelect.moveMode && !fileManager.extract.selectExtractFolderMode && fileSelect.index === -1 && createTask.taskData.taskname" @click="selectCurrentFolder(true)">保存到当前位置的「<span class="badge badge-light" v-html="generateCustomFolderPath(createTask.taskData)"></span>」文件夹</button>
-            <button type="button" class="btn btn-primary btn-sm" v-if="!fileSelect.selectShare && !fileSelect.moveMode && !fileManager.extract.selectExtractFolderMode && fileSelect.index !== null && fileSelect.index >= 0 && formData.tasklist[fileSelect.index]" @click="selectCurrentFolder(true)">保存到当前位置的「<span class="badge badge-light" v-html="formData.tasklist[fileSelect.index].taskname"></span>」文件夹</button>
+            <button type="button" class="btn btn-primary btn-sm" v-if="!fileSelect.crossSyncPath && !fileSelect.selectShare && !fileSelect.moveMode && !fileManager.extract.selectExtractFolderMode && fileSelect.index === -1 && createTask.taskData.taskname" @click="selectCurrentFolder(true)">保存到当前位置的「<span class="badge badge-light" v-html="generateCustomFolderPath(createTask.taskData)"></span>」文件夹</button>
+            <button type="button" class="btn btn-primary btn-sm" v-if="!fileSelect.crossSyncPath && !fileSelect.selectShare && !fileSelect.moveMode && !fileManager.extract.selectExtractFolderMode && fileSelect.index !== null && fileSelect.index >= 0 && formData.tasklist[fileSelect.index]" @click="selectCurrentFolder(true)">保存到当前位置的「<span class="badge badge-light" v-html="formData.tasklist[fileSelect.index].taskname"></span>」文件夹</button>
           </div>
           <div class="modal-footer" v-if="!fileSelect.selectDir && !fileSelect.previewRegex">
             <div class="file-selection-info mr-auto" style="color: var(--dark-text-color); font-size: 0.875rem; line-height: 1.5;">
@@ -3022,6 +3039,22 @@
                   <datalist id="magicRegex">
                     <option v-for="(value, key) in formData.magic_regex" :key="key" :value="`${key}`" v-html="`${value.pattern.replace('<', '<\u200B')} → ${value.replace}`"></option>
                   </datalist>
+                </div>
+              </div>
+              <div v-if="taskProviderOf(createTask.taskData) !== '115'" class="form-group row" title="转存并重命名完成后，把这次的新文件下载并上传到这个 115 路径。默认和保存路径相同">
+                <label class="col-sm-2 col-form-label">跨盘同步</label>
+                <div class="col-sm-10">
+                  <div class="input-group">
+                    <div class="input-group-prepend">
+                      <div class="input-group-text">
+                        <input type="checkbox" v-model="createTask.taskData.cross_sync" @change="onCrossSyncToggle(createTask.taskData)">
+                      </div>
+                    </div>
+                    <input type="text" class="form-control" v-model="createTask.taskData.cross_sync_path" placeholder="默认和保存路径相同" @input="markCrossSyncPathManual(createTask.taskData)">
+                    <div class="input-group-append">
+                      <button class="btn btn-outline-secondary" type="button" @click="showCrossSyncPathSelect(-1)" title="从 115 网盘选择文件夹"><i class="bi bi-folder"></i></button>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div v-if="taskProviderOf(createTask.taskData) === '115'" class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件">
@@ -3471,6 +3504,9 @@
           provider: "115",
           quality_priority: "ultra",
           cross_fill: false,
+          cross_sync: false,
+          cross_sync_path: "",
+          cross_sync_path_manual: false,
           execution_mode: "auto",
           auto_extract_archive: "" // 空字符串表示继承全局设置
         },
@@ -3603,6 +3639,7 @@
           canUndoRename: false,
           renameScopeFileIds: null, // 文件整理预览：仅重命名选中的项目时为 fid 数组，否则为 null 表示全部
           previewFolderId: null, // 文件整理命名预览当前浏览目录（独立于主页面 currentFolder）
+          crossSyncPath: false,
           moveMode: false, // 是否为移动文件模式
           moveFileIds: [], // 要移动的文件ID列表
           shareAuthor: '' // 选择需转存的文件夹模态框左下角展示用
@@ -3956,7 +3993,10 @@
             provider: "115",
             execution_mode: "auto",
             quality_priority: "ultra",
-            cross_fill: false
+            cross_fill: false,
+            cross_sync: false,
+            cross_sync_path: "",
+            cross_sync_path_manual: false
           }
         }
       },
@@ -4928,6 +4968,7 @@
           // 重置移动模式相关参数
           this.fileSelect.moveMode = false;
           this.fileSelect.moveFileIds = [];
+          this.fileSelect.crossSyncPath = false;
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
           // 重置z-index
@@ -9657,6 +9698,7 @@
 
               // 获取所有任务父目录
               this.formData.tasklist.forEach(item => {
+                this.prepareCrossSyncPath(item);
                 parentDir = this.getParentDirectory(item.savepath)
                 if (!this.taskDirs.includes(parentDir))
                   this.taskDirs.push(parentDir);
@@ -10183,11 +10225,13 @@
             link.taskname = name;
             link.segmentIndex = insertAt;
           }
+          this.followCrossSyncPath(task);
         },
         restoreSavepath(index, task) {
           if (!task) return;
           task.savepath = this.smart_param.origin_savepath;
           this.linkSavePathToTaskname(index, task);
+          this.followCrossSyncPath(task);
         },
         // Sxx季数信息和格式同步工具函数
         syncSeasonNumberAndFormat(sourceValue, targetValue) {
@@ -10231,6 +10275,7 @@
         onSavepathChange(index, task) {
           this.smart_param.index = index;
           this.linkSavePathToTaskname(index, task);
+          this.followCrossSyncPath(task);
           // 同步Sxx和格式到命名规则
           if (task.pattern) {
             task.pattern = this.syncFormatFromSavepath(task.savepath, task.pattern);
@@ -10250,6 +10295,7 @@
           // 从命名规则同步格式到保存路径
           if (task.savepath) {
             task.savepath = this.syncFormatFromNamingToSavepath(task.pattern, task.savepath);
+            this.followCrossSyncPath(task);
           }
         },
 
@@ -10883,6 +10929,7 @@
           this.rememberSavePathPreset(task, preset.keyword);
           if (select) this.restoreSavePathPresetSelect(select, preset.keyword);
           task.savepath = this.buildSavePathFromPreset(preset, this.folderForSavePathPreset(task));
+          this.followCrossSyncPath(task);
           this.applyPresetFilterwords(task, preset);
           if (this.smart_param.index === -1
               ? task === this.createTask.taskData
@@ -12637,7 +12684,7 @@
               account_index: accountIndex
             };
           }
-          if ((modalType === 'move' || modalType === 'preview-filemanager') && this.fileManager.provider === '115') {
+          if (this.fileSelect.crossSyncPath || ((modalType === 'move' || modalType === 'preview-filemanager') && this.fileManager.provider === '115')) {
             params.provider = '115';
           }
           axios.get('/get_savepath_detail', {
@@ -12676,6 +12723,7 @@
         showSavepathSelect(index) {
           const task = index === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[index];
           if (!this.cloudOperationReady(task)) return;
+          this.fileSelect.crossSyncPath = false;
           this.fileSelect.selectShare = false;
           this.fileSelect.selectDir = true;
           this.fileSelect.previewRegex = false;
@@ -12710,16 +12758,78 @@
             fileSelectModal.style.zIndex = '';
           }
 
-          $('#fileSelectModal').modal('toggle');
-          
-          // 当savepath为空时，直接加载根目录
-          // 处理创建任务模态框的情况（index为-1）
           const savepath = index === -1 ? this.createTask.taskData.savepath : this.formData.tasklist[index].savepath;
+          $('#fileSelectModal').modal('toggle');
+          this.openSavepathBrowser(savepath);
+        },
+        showCrossSyncPathSelect(index) {
+          if (!String(this.formData.cookie_115 || '').trim()) {
+            this.showToast('请先在系统配置里扫码登录 115');
+            return;
+          }
+          const task = index === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[index];
+          if (!task) return;
+          this.followCrossSyncPath(task);
+          this.fileSelect.crossSyncPath = true;
+          this.fileSelect.selectShare = false;
+          this.fileSelect.selectDir = true;
+          this.fileSelect.previewRegex = false;
+          this.fileSelect.moveMode = false;
+          this.fileSelect.error = undefined;
+          this.fileSelect.fileList = [];
+          this.fileSelect.paths = [];
+          this.fileSelect.index = index;
+          this.fileSelect.selectedFiles = [];
+          this.fileSelect.lastSelectedFileIndex = -1;
+          this.fileSelect.sortBy = "updated_at";
+          this.fileSelect.sortOrder = "desc";
+          document.getElementById('fileSelectModal').setAttribute('data-modal-type', 'target');
+          const createTaskModal = document.getElementById('createTaskModal');
+          const fileSelectModal = document.getElementById('fileSelectModal');
+          if (createTaskModal && createTaskModal.classList.contains('show')) {
+            fileSelectModal.style.zIndex = '1060';
+            setTimeout(() => {
+              const backdrop = document.querySelector('.modal-backdrop:last-child');
+              if (backdrop) backdrop.style.zIndex = '1055';
+            }, 50);
+          } else {
+            fileSelectModal.style.zIndex = '';
+          }
+          $('#fileSelectModal').modal('toggle');
+          const path = task.cross_sync_path || task.savepath || "";
+          this.openSavepathBrowser(path);
+        },
+        openSavepathBrowser(savepath) {
           if (!savepath || savepath === "") {
-            this.getSavepathDetail(0); // 加载根目录
+            this.getSavepathDetail(0);
           } else {
             this.getSavepathDetail(savepath);
           }
+        },
+        prepareCrossSyncPath(task) {
+          if (!task || this.taskProviderOf(task) === '115') return;
+          const savepath = String(task.savepath || "");
+          const current = task.cross_sync_path;
+          if (current === undefined || current === null || current === "") {
+            if (!task.cross_sync_path_manual) this.$set(task, "cross_sync_path", savepath);
+            return;
+          }
+          if (!task.cross_sync_path_manual && current !== savepath) {
+            this.$set(task, "cross_sync_path_manual", true);
+          }
+        },
+        followCrossSyncPath(task) {
+          if (!task || task.cross_sync_path_manual || this.taskProviderOf(task) === '115') return;
+          const next = String(task.savepath || "");
+          if (task.cross_sync_path !== next) this.$set(task, "cross_sync_path", next);
+        },
+        markCrossSyncPathManual(task) {
+          if (!task) return;
+          this.$set(task, "cross_sync_path_manual", true);
+        },
+        onCrossSyncToggle(task) {
+          if (!task) return;
+          if (task.cross_sync) this.followCrossSyncPath(task);
         },
         getShareDetail(retryCount = 0, maxRetries = 1) {
           // 切换或重试前清理残留错误提示，避免覆盖新资源展示
@@ -12917,6 +13027,7 @@
         },
         showShareSelect(index, shareurl = null) {
           const task = index === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[index];
+          this.fileSelect.crossSyncPath = false;
           if (!this.sharePreviewReady(task)) return;
           if (!String(shareurl || (task && task.shareurl) || '').trim()) {
             this.showToast('这个任务按名称自动搜索，没有单独的分享可以预览');
@@ -13059,6 +13170,18 @@
           }
         },
         selectCurrentFolder(addTaskname = false) {
+          if (this.fileSelect.crossSyncPath) {
+            const folder = this.fileSelect.paths.map(item => item.name).join("/");
+            const task = this.fileSelect.index === -1
+              ? this.createTask.taskData
+              : (this.formData.tasklist || [])[this.fileSelect.index];
+            if (task) {
+              this.$set(task, "cross_sync_path", folder);
+              this.$set(task, "cross_sync_path_manual", true);
+            }
+            $('#fileSelectModal').modal('hide');
+            return;
+          }
           if (this.fileManager.extract.selectExtractFolderMode) {
             // 解压目标文件夹选择模式
             const targetFolderId = this.fileSelect.paths.length > 0
@@ -13118,6 +13241,7 @@
                 this.createTask.taskData.savepath += "/" + customFolderPath;
               }
               this.linkSavePathToTaskname(-1, this.createTask.taskData);
+              this.followCrossSyncPath(this.createTask.taskData);
             } else if (this.fileSelect.index !== null && this.fileSelect.index >= 0 && this.formData.tasklist[this.fileSelect.index]) {
               // 去掉前导斜杠，避免双斜杠问题
               this.formData.tasklist[this.fileSelect.index].savepath = this.fileSelect.paths.map(item => item.name).join("/");
@@ -13125,6 +13249,7 @@
                 this.formData.tasklist[this.fileSelect.index].savepath += "/" + this.formData.tasklist[this.fileSelect.index].taskname
               }
               this.linkSavePathToTaskname(this.fileSelect.index, this.formData.tasklist[this.fileSelect.index]);
+              this.followCrossSyncPath(this.formData.tasklist[this.fileSelect.index]);
             }
           }
           if (!this.fileSelect.moveMode) {
@@ -13281,6 +13406,7 @@
           const next = provider === '115' ? '115' : 'quark';
           if (task.provider === next) return;
           this.$set(task, 'provider', next);
+          if (next !== '115') this.followCrossSyncPath(task);
           this.smart_param.showSuggestions = false;
           this.smart_param.taskSuggestions = { success: false, data: [] };
         },
@@ -13566,6 +13692,7 @@
           const preset = this.findSavePathPreset(this.activeSavePathPresetKeyword(task));
           const built = this.buildSavePathFromPreset(preset, folder);
           task.savepath = built || (folder ? `/${folder}` : task.savepath);
+          this.followCrossSyncPath(task);
           if (preset && preset.keyword) this.rememberSavePathPreset(task, preset.keyword);
           this.setNamingMode(task, 'tmdb');
           if (!(options && options.deferWeekdays)) this.applyBindingAirWeekdays(task, binding);
@@ -18875,6 +19002,7 @@
           // 重置移动模式相关参数
           this.fileSelect.moveMode = false;
           this.fileSelect.moveFileIds = [];
+          this.fileSelect.crossSyncPath = false;
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
           // 重置z-index

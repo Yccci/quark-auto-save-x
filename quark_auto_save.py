@@ -3020,6 +3020,7 @@ class Quark:
         """只用任务里选中的那一个夸克分享，补保存目录里还没有的集。"""
         self._transfer_poll_ui_done = False
         task.pop("_transfer_poll_progress_shown", None)
+        task["_sync_pending"] = []
         try:
             from app.sdk.pan115_share import choose_files_to_receive, file_allowed_by_tmdb
         except ImportError:
@@ -3099,6 +3100,7 @@ class Quark:
             add_notify(f"《{task.get('taskname')}》{message}\n")
             return False
         print(f"跨集补全完成，新增 {len(saved)} 个文件")
+        task["_sync_pending"] = self._remember_sync_files(saved, to_pdir_fid)
         return _quark_saved_tree(savepath, saved)
 
     def _ensure_quark_save_fid(self, savepath):
@@ -3121,6 +3123,34 @@ class Quark:
         self.savepath_fid[plain] = fid
         self.savepath_fid[norm] = fid
         return fid
+
+    def _remember_sync_files(self, saved, folder_fid):
+        """转存完成后按文件名记下网盘文件编号，重命名后再用这个编号找到新文件名。"""
+        wanted = []
+        for item in saved or []:
+            if isinstance(item, dict) and not item.get("dir") and item.get("file_name"):
+                wanted.append((str(item.get("file_name")), int(item.get("size") or 0)))
+        if not wanted or not folder_fid:
+            return []
+        found = {}
+        for entry, _folder in _iter_quark_files(self, folder_fid, 2):
+            name = str(entry.get("file_name") or "")
+            if name:
+                found.setdefault(name, []).append(entry)
+        pending = []
+        for name, size in wanted:
+            matches = found.get(name) or []
+            if size:
+                sized = [item for item in matches if int(item.get("size") or 0) == size]
+                if sized:
+                    matches = sized
+            if not matches or not matches[-1].get("fid"):
+                continue
+            pending.append({
+                "fid": str(matches[-1].get("fid")),
+                "size": int(matches[-1].get("size") or size or 0),
+            })
+        return pending
 
     def _quark_existing_names(self, fid):
         names = []
@@ -6245,6 +6275,138 @@ def _cross_fill_upload_name(task, filename, context="", meta=None, meta_ready=Fa
     return new_name
 
 
+def _iter_quark_files(account, folder_fid, depth, folder=""):
+    listing = account.ls_dir(folder_fid) if account is not None else []
+    if not isinstance(listing, list):
+        return
+    for item in listing:
+        if not isinstance(item, dict):
+            continue
+        if item.get("dir"):
+            if depth > 0 and item.get("fid"):
+                name = str(item.get("file_name") or "")
+                child = f"{folder}/{name}" if folder and name else (name or folder)
+                yield from _iter_quark_files(account, item.get("fid"), depth - 1, child)
+            continue
+        yield item, folder
+
+
+def _queue_quark_cross_sync(account, task):
+    """夸克转存并重命名之后，把这次的新文件加入传输队列，上传到 115。夸克原文件保留。"""
+    if not isinstance(task, dict) or str(task.get("provider") or "") == "115" or not task.get("cross_sync"):
+        return
+    pending = [item for item in (task.get("_sync_pending") or []) if isinstance(item, dict) and item.get("fid")]
+    task["_sync_pending"] = []
+    if not pending:
+        return
+    cookie = str((CONFIG_DATA or {}).get("cookie_115") or "").strip()
+    if not cookie:
+        print("未配置 115 Cookie，跳过跨盘同步")
+        add_notify(f"《{task.get('taskname')}》未配置 115 Cookie，跨盘同步已跳过\n")
+        return
+    dest_root = str(task.get("cross_sync_path") or task.get("savepath") or "").strip().strip("/")
+    if not dest_root:
+        print("跨盘同步路径为空，跳过")
+        add_notify(f"《{task.get('taskname')}》跨盘同步路径为空，已跳过\n")
+        return
+    try:
+        from app.sdk.cross_fill import get_store, new_job
+        from app.sdk.pan115_share import choose_files_to_receive, ensure_115_save_dir, list_115_own_filenames
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app.sdk.cross_fill import get_store, new_job
+        from app.sdk.pan115_share import choose_files_to_receive, ensure_115_save_dir, list_115_own_filenames
+    savepath = re.sub(r"/{2,}", "/", f"/{str(task.get('savepath') or '').strip('/')}")
+    root_fid = account.savepath_fid.get(savepath) or account.savepath_fid.get(savepath.lstrip("/"))
+    if not root_fid:
+        try:
+            root_fid = account._ensure_quark_save_fid(savepath)
+        except Exception as exc:
+            print(f"跨盘同步：读取保存目录失败: {exc}")
+            return
+    located = {}
+    for entry, relative in _iter_quark_files(account, root_fid, 3):
+        fid = str(entry.get("fid") or "")
+        if fid:
+            located[fid] = (entry, relative)
+    files = []
+    for item in pending:
+        found = located.get(str(item.get("fid")))
+        if not found:
+            print(f"跨盘同步：保存目录里没有找到文件 {item.get('fid')}")
+            continue
+        current, folder = found
+        files.append({
+            "fid": str(current.get("fid")),
+            "file_name": current.get("file_name") or "",
+            "size": int(current.get("size") or item.get("size") or 0),
+            "context_name": folder,
+        })
+    if not files:
+        print("跨盘同步：没有可上传的新文件")
+        return
+    rate, _cache_ttl = _115_request_limits()
+    try:
+        root_cid = ensure_115_save_dir(cookie, dest_root, rate)
+        existing = list_115_own_filenames(cookie, root_cid, rate, depth=2)
+    except Exception as exc:
+        print(f"跨盘同步失败: {exc}")
+        add_notify(f"❗《{task.get('taskname')}》跨盘同步失败: {exc}\n")
+        return
+    store = get_store()
+    active = {
+        str(job.get("quark_fid") or "")
+        for job in store.list_jobs()
+        if job.get("status") in ("queued", "downloading", "uploading", "done")
+    }
+    season_cids = {"": root_cid}
+    queued = 0
+    skipped = 0
+    print(f"跨盘同步: 上传到 115 /{dest_root}")
+    for item in files:
+        if item["fid"] in active:
+            skipped += 1
+            continue
+        chosen = choose_files_to_receive(
+            [item],
+            existing,
+            None,
+            None,
+            "",
+            "",
+            prefer_quality=False,
+        )
+        if not chosen:
+            skipped += 1
+            continue
+        folder = str(item.get("context_name") or "")
+        target_cid = season_cids.get(folder)
+        if target_cid is None:
+            target_cid = ensure_115_save_dir(cookie, _join_save_dir(dest_root, folder), rate)
+            season_cids[folder] = target_cid
+        job = new_job(
+            task.get("taskname"),
+            item.get("file_name"),
+            item.get("size"),
+            item.get("fid"),
+            target_cid,
+            _join_save_dir(dest_root, folder),
+            source_name=item.get("file_name") or "",
+            context_name=folder,
+        )
+        job["keep_source"] = True
+        job["message"] = "已加入传输队列"
+        store.upsert(job)
+        queued += 1
+    message = f"跨盘同步：已加入传输队列 {queued} 个。下载和上传在后台继续"
+    if skipped:
+        message += f"，跳过 {skipped} 个已在 115 或已在队列中的文件"
+    print(message)
+    if queued:
+        print("可在「传输任务」查看进度")
+        add_notify(f"《{task.get('taskname')}》已加入传输队列 {queued} 个，下载和上传在后台继续\n")
+
+
 def _run_task_cross_fill(task, cookie, rate, quark_account):
     try:
         from app.sdk.cross_fill import (
@@ -6911,6 +7073,8 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
                             success_logs.append(log)
                     # 完全替换日志，只显示成功部分
                     rename_logs = success_logs
+
+                _queue_quark_cross_sync(account, task)
                 
                 # 对于顺序命名模式，需要重新创建文件树以显示实际的文件名
                 # 这确保显示的是实际存在的文件名，而不是预期的文件名

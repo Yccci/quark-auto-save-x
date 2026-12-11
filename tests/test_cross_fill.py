@@ -260,6 +260,23 @@ class CrossFillTests(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(directory, failed["id"] + ".part")))
             self.assertEqual(store.get(failed["id"])["status"], "failed")
 
+            removed = []
+            kept = new_job("剧集", "c.mkv", 5, "fid-keep", "cid", "/剧集")
+            kept["keep_source"] = True
+            store.upsert(kept)
+            execute_job(
+                kept,
+                None,
+                "cookie",
+                settings,
+                store,
+                download=download,
+                upload=upload,
+                remove_source=lambda *_args: removed.append("deleted"),
+            )
+            self.assertEqual(removed, [])
+            self.assertEqual(store.get(kept["id"])["status"], "done")
+
     def test_rate_limit_stops_the_rest(self):
         with tempfile.TemporaryDirectory() as directory:
             store = JobStore(os.path.join(directory, "jobs.json"))

@@ -2665,8 +2665,9 @@ def _run_one_cross_fill(job):
         return
     finished = execute_job(job, account, cookie_115, cross_fill_settings(cfg), store)
     if (finished or {}).get("status") == "done":
-        delete_empty_transit_folder(account, (finished or {}).get("taskname"))
-        _record_cross_fill_save(finished or job)
+        if not (finished or job).get("keep_source"):
+            delete_empty_transit_folder(account, (finished or {}).get("taskname"))
+            _record_cross_fill_save(finished or job)
         _trigger_transfer_plugins(finished or job, account)
     logging.info(f"跨盘补源后台结束: {file_name} {(finished or {}).get('message') or ''}")
 
