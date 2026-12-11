@@ -9024,7 +9024,8 @@ div:has(> .collapse:not(.show)):has(+ .row.title[title^="资源搜索"]) {
 }
 
 /* API 配置模块样式 */
-.api-config-group + .api-config-group {
+.api-config-group + .api-config-group,
+.api-config-group + .tmdb-metadata-options {
   margin-top: 8px;
 }
 
