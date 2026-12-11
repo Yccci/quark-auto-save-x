@@ -142,6 +142,27 @@ class CrossFillTests(unittest.TestCase):
             self.assertFalse(delete_empty_transit_folder(kept, "剧名"))
         self.assertEqual(kept.deleted, [])
 
+    def test_cross_fill_choice_log_explains_unrecognized_episode_and_cap(self):
+        from app.sdk.pan115_share import describe_cross_fill_choice
+
+        lines = describe_cross_fill_choice(
+            [
+                {"file_name": "GOSICK 01.mp4"},
+                {"file_name": "GOSICK 09.mp4"},
+                {"file_name": "Show.S01E02.mkv"},
+            ],
+            ["哥特萝莉侦探事件簿 (2011) - S01E01.mp4"],
+            missing_count=3,
+            max_files=1,
+        )
+        text = "\n".join(lines)
+        self.assertIn("认不出集数 2 个", text)
+        self.assertIn("GOSICK 09.mp4", text)
+        self.assertIn("识别为缺集 1 个", text)
+        self.assertIn("S01E02", text)
+        self.assertIn("单次最多 1 个，缺 3 个，本轮只补 1 个", text)
+        self.assertIn("115 文件名示例", text)
+
     def test_season_folder_episode_matches_existing_tmdb_name(self):
         from app.sdk.pan115_share import _name_for_identity, choose_files_to_receive
         from app.sdk.tmdb_naming import build_tmdb_filename

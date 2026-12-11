@@ -1078,6 +1078,87 @@ def file_identity(name: str, context: str = "") -> str:
     return "name:" + stem if stem else ""
 
 
+def describe_cross_fill_choice(candidates, existing_names, missing_count=0, max_files=1) -> List[str]:
+    """说明候选文件为什么被留下或跳过，只用于日志，不改变筛选结果。"""
+    existing = {file_identity(name) for name in (existing_names or []) if file_identity(name)}
+    video_exts = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".m4v", ".webm", ".ts", ".rmvb")
+    videos = []
+    unrecognized = []
+    already = []
+    missing = []
+    by_name = []
+    grouped = {}
+    for item in candidates or []:
+        if not isinstance(item, dict) or item.get("dir"):
+            continue
+        name = str(item.get("file_name") or "")
+        context = str(item.get("context_name") or "")
+        label = f"{context}/{name}" if context else name
+        if name.lower().endswith(video_exts):
+            videos.append(label)
+        identity = file_identity(name, context)
+        grouped.setdefault(identity or "(空)", []).append(label)
+        key = episode_key(name, context)
+        if not key:
+            unrecognized.append(label)
+            if identity and identity not in existing:
+                by_name.append(label)
+            continue
+        if identity in existing:
+            already.append(f"{label} → {key}")
+        else:
+            missing.append(f"{label} → {key}")
+    lines = [
+        f"跨盘补源筛选：候选 {len(candidates or [])} 个，视频 {len(videos)} 个，115 已有文件名 {len(existing_names or [])} 个",
+    ]
+    if videos:
+        lines.append("视频示例：" + _join_debug_names(videos))
+    if existing_names:
+        lines.append("115 文件名示例：" + _join_debug_names(existing_names))
+    if unrecognized:
+        lines.append(f"认不出集数 {len(unrecognized)} 个：{_join_debug_names(unrecognized)}")
+    if already:
+        lines.append(f"115 已有同集，跳过 {len(already)} 个：{_join_debug_names(already)}")
+    if missing:
+        lines.append(f"识别为缺集 {len(missing)} 个：{_join_debug_names(missing)}")
+    if by_name:
+        lines.append(f"按文件名比对后仍缺 {len(by_name)} 个：{_join_debug_names(by_name)}")
+    collapsed = []
+    for identity, labels in grouped.items():
+        if len(labels) > 1:
+            collapsed.append(f"{identity} ×{len(labels)}（{_join_debug_names(labels, 3)}）")
+    if collapsed:
+        lines.append("多个文件被看成同一个：" + "；".join(collapsed[:6]))
+    try:
+        missing_total = int(missing_count or 0)
+        cap = int(max_files or 0)
+    except (TypeError, ValueError):
+        missing_total = 0
+        cap = 0
+    if cap > 0 and missing_total > cap:
+        lines.append(f"单次最多 {cap} 个，缺 {missing_total} 个，本轮只补 {cap} 个，其余下次运行再补")
+    elif missing_total:
+        lines.append(f"本轮准备补 {missing_total} 个，单次最多 {cap} 个")
+    return lines
+
+
+def _join_debug_names(names, limit=8) -> str:
+    shown = []
+    for name in names or []:
+        text = str(name or "").strip()
+        if not text or text in shown:
+            continue
+        shown.append(text)
+        if len(shown) >= limit:
+            break
+    if not shown:
+        return ""
+    text = "、".join(shown)
+    if len(list(names or [])) > len(shown):
+        text += f" 等 {len(list(names or []))} 个"
+    return text
+
+
 def choose_files_to_receive(
     candidates: List[dict],
     existing_names: List[str],

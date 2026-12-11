@@ -5932,6 +5932,43 @@ def _quark_list_dir(account, pwd_id, stoken, pdir_fid):
     return list(detail.get("list") or [])
 
 
+def _quark_entry_names(entries, directories=False):
+    names = []
+    for item in entries or []:
+        if not isinstance(item, dict) or bool(item.get("dir")) != directories:
+            continue
+        name = str(item.get("file_name") or "").strip()
+        if name:
+            names.append(name)
+    return names
+
+
+def _join_log_names(names, limit=8):
+    shown = []
+    for name in names or []:
+        text = str(name or "").strip()
+        if not text or text in shown:
+            continue
+        shown.append(text)
+        if len(shown) >= limit:
+            break
+    if not shown:
+        return ""
+    text = "、".join(shown)
+    if len(list(names or [])) > len(shown):
+        text += f" 等 {len(list(names or []))} 个"
+    return text
+
+
+def _quark_dir_summary(entries):
+    files = _quark_entry_names(entries, False)
+    folders = _quark_entry_names(entries, True)
+    text = f"{len(files)} 个文件，{len(folders)} 个子目录"
+    if folders:
+        text += f"（{_join_log_names(folders, 6)}）"
+    return text
+
+
 def _collect_quark_share_files(account, share_url, quality_priority, startfid=""):
     pwd_id, passcode, pdir_fid, _paths = account.extract_url(share_url)
     if not pwd_id:
@@ -5941,33 +5978,46 @@ def _collect_quark_share_files(account, share_url, quality_priority, startfid=""
         raise RuntimeError(str(stoken or "分享失效"))
     pdir = pdir_fid or "0"
     entries = _quark_list_dir(account, pwd_id, stoken, pdir)
+    print(f"分享当前目录：{_quark_dir_summary(entries)}")
     if str(pdir) in ("0", "") and len(entries) == 1 and entries[0].get("dir"):
         folder = entries[0]
+        print(f"根目录只有文件夹 {folder.get('file_name')}，进入后再读")
         entries = _quark_list_dir(account, pwd_id, stoken, folder.get("fid"))
+        print(f"进入 {folder.get('file_name')}：{_quark_dir_summary(entries)}")
     if startfid:
         start_index = next(
             (i for i, item in enumerate(entries) if str(item.get("fid") or "") == str(startfid)),
             None,
         )
         if start_index is not None:
+            print(f"从起始文件序号 {start_index + 1} 开始，跳过前面 {start_index} 项")
             entries = entries[start_index:]
     files = _quark_take_files(entries, pwd_id, stoken, share_url)
     folders = [item for item in entries if isinstance(item, dict) and item.get("dir")]
     folders.sort(key=lambda item: (_115_dir_rank(item.get("file_name"), quality_priority), str(item.get("file_name") or "")))
+    if len(folders) > _115_SUBDIR_LIMIT:
+        rest = [item.get("file_name") for item in folders[_115_SUBDIR_LIMIT:]]
+        print(f"子目录共 {len(folders)} 个，只读前 {_115_SUBDIR_LIMIT} 个，未读：{_join_log_names(rest)}")
     nested_budget = _115_SUBDIR_LIMIT
     for folder in folders[:_115_SUBDIR_LIMIT]:
         child_entries = _quark_list_dir(account, pwd_id, stoken, folder.get("fid"))
         files.extend(_quark_take_files(child_entries, pwd_id, stoken, share_url, folder.get("file_name")))
+        print(f"子目录 {folder.get('file_name')}：{_quark_dir_summary(child_entries)}")
         season_folders = [
             item for item in child_entries
             if isinstance(item, dict) and item.get("dir") and _SEASON_DIR_RE.search(str(item.get("file_name") or ""))
         ]
+        skipped_seasons = []
         for season in season_folders:
             if nested_budget <= 0:
-                break
+                skipped_seasons.append(season.get("file_name"))
+                continue
             nested_budget -= 1
             season_entries = _quark_list_dir(account, pwd_id, stoken, season.get("fid"))
             files.extend(_quark_take_files(season_entries, pwd_id, stoken, share_url, season.get("file_name")))
+            print(f"季目录 {season.get('file_name')}：{_quark_dir_summary(season_entries)}")
+        if skipped_seasons:
+            print(f"季目录未读 {len(skipped_seasons)} 个：{_join_log_names(skipped_seasons)}")
     return files
 
 
@@ -6129,6 +6179,7 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
         )
         from app.sdk.pan115_share import (
             choose_files_to_receive,
+            describe_cross_fill_choice,
             ensure_115_save_dir,
             file_allowed_by_tmdb,
             list_115_own_filenames,
@@ -6147,6 +6198,7 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
         )
         from app.sdk.pan115_share import (
             choose_files_to_receive,
+            describe_cross_fill_choice,
             ensure_115_save_dir,
             file_allowed_by_tmdb,
             list_115_own_filenames,
@@ -6181,11 +6233,22 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
                     task.get("quality_priority") or task.get("video_qualities"),
                 )
                 candidates.extend(files)
-                print(f"读取夸克分享 {_quark_share_key(url)}：{len(files)} 个文件")
+                video_count = sum(
+                    1 for item in files
+                    if str(item.get("file_name") or "").lower().endswith(
+                        (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".m4v", ".webm", ".ts", ".rmvb")
+                    )
+                )
+                print(f"读取夸克分享 {_quark_share_key(url)}：{len(files)} 个文件，视频 {video_count} 个")
+                sample = _join_log_names([item.get("file_name") for item in files])
+                if sample:
+                    print(f"该分享文件名：{sample}")
             except Exception as exc:
                 print(f"读取夸克分享失败 {_quark_share_key(url)}: {exc}")
         if task.get("filterwords"):
+            before_filter = len(candidates)
             candidates = advanced_filter_files(candidates, task.get("filterwords"))
+            print(f"过滤词去掉 {before_filter - len(candidates)} 个，剩余 {len(candidates)} 个")
         episode_counts, media_type = _tmdb_episode_bounds(task)
         if episode_counts is not None:
             before = len(candidates)
@@ -6213,11 +6276,14 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             media_type,
             task.get("quality_priority") or "",
         )
+        for line in describe_cross_fill_choice(candidates, existing, len(chosen), settings["max_files"]):
+            print(line)
         chosen = limit_cross_fill_files(chosen, settings["max_files"])
         if not chosen:
             print("跨盘补源：夸克没有可补的缺集")
             return
-        print(f"跨盘补源：准备补 {len(chosen)} 个文件，一次只传一个")
+        picked = _join_log_names([item.get("file_name") for item in chosen], 12)
+        print(f"跨盘补源：准备补 {len(chosen)} 个文件，一次只传一个。本轮选中：{picked}")
         saved = _materialize_quark_transit(quark_account, task.get("taskname"), chosen)
         jobs = []
         for item in saved:
