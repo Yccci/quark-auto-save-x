@@ -3017,7 +3017,7 @@ class Quark:
             return False
 
     def do_save_task(self, task):
-        """按任务名搜索多个夸克分享，补保存目录里还没有的集。失效链接只跳过，不标记整个任务失效。"""
+        """只用任务里选中的那一个夸克分享，补保存目录里还没有的集。"""
         self._transfer_poll_ui_done = False
         task.pop("_transfer_poll_progress_shown", None)
         try:
@@ -3031,10 +3031,10 @@ class Quark:
         if not savepath:
             print("保存路径为空，跳过")
             return False
-        searched = _search_share_urls(task.get("taskname"), "quark")
-        urls = _pick_share_urls([], searched, _is_quark_share_url, _quark_share_key)
+        manual = (task.get("shareurl") or "").strip()
+        urls = _pick_share_urls([manual], [], _is_quark_share_url, _quark_share_key)
         if not urls:
-            message = "没有找到可转存的夸克分享"
+            message = "请先搜索并选择一个夸克分享"
             print(message)
             add_notify(f"《{task.get('taskname')}》{message}\n")
             return False

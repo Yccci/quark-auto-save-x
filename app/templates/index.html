@@ -1396,6 +1396,7 @@
                   </div>
                 </div>
                 <div class="collapse ml-3" :id="'collapse_'+index">
+                  <div class="alert alert-warning" role="alert" v-if="task.shareurl_ban" v-html="formatShareUrlBanMessage(task.shareurl_ban) || task.shareurl_ban"></div>
                   <div class="form-group row">
                     <label class="col-sm-2 col-form-label">任务名称</label>
                     <div class="col-sm-10">
@@ -1406,8 +1407,42 @@
                             <option value="115">115网盘</option>
                           </select>
                         </div>
-                        <input type="text" name="taskname[]" class="form-control" v-model="task.taskname" placeholder="必填" @focus="focusTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" @input="changeTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)">
+                        <input type="text" name="taskname[]" class="form-control" v-model="task.taskname" placeholder="必填" @focus="if (taskProviderOf(task) !== '115') smart_param.showSuggestions=true; focusTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" @input="changeTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)">
+                        <div class="dropdown-menu show task-suggestions" v-if="taskProviderOf(task) !== '115' && smart_param.showSuggestions && smart_param.index === (task.__originalIndex !== undefined ? task.__originalIndex : index) && (smart_param.taskSuggestions.success || smart_param.isSearching)">
+                          <div class="task-suggestions-inner">
+                            <div class="dropdown-item text-muted" v-if="smart_param.isSearching" style="font-size:14px; padding: 0 8px; text-align: left;">
+                              <span v-if="smart_param.validating">
+                                <i class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
+                                正在验证链接有效性...（{{ smart_param.validateProgress.current }}/{{ smart_param.validateProgress.total }}）<span v-if="smart_param.validateProgress.valid > 0">已找到 {{ smart_param.validateProgress.valid }} 个有效链接</span>
+                              </span>
+                              <span v-else>正在搜索资源...</span>
+                            </div>
+                            <div class="dropdown-item text-muted" v-else style="font-size:14px; padding-left: 8px; text-align: left;">
+                              {{ smart_param.taskSuggestions.message ? smart_param.taskSuggestions.message : smart_param.taskSuggestions.data && smart_param.taskSuggestions.data.length ? `以下资源由 ${(smart_param.taskSuggestions.source || '').replace(/,\s*/g, '、')} 搜索提供（仅显示有效链接，共 ${(smart_param.taskSuggestions.data || []).length} 个），如有侵权请联系资源发布方` : "未搜索到有效资源" }}
+                            </div>
+                            <div
+                              v-for="(suggestion, suggestionIndex) in smart_param.taskSuggestions.data || []"
+                              :key="(suggestion.shareurl || '') + '_' + (suggestion.taskname || '') + '_' + (suggestion.publish_date || '')"
+                              class="dropdown-item cursor-pointer"
+                              :class="{ 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
+                              @click.prevent="selectSuggestion(task.__originalIndex !== undefined ? task.__originalIndex : index, suggestion)"
+                              style="font-size: 14px;"
+                              :title="getSuggestionHoverTitle(suggestion, suggestionIndex)"
+                            >
+                              <span v-html="suggestion.verify ? '✅': ''"></span> {{ suggestion.taskname }}
+                              <small class="text-muted">
+                                <a :href="suggestion.shareurl" target="_blank" @click.stop> · {{ suggestion.shareurl.replace(/^https?:\/\/(?:pan\.(?:quark|qoark)\.cn|115\.com|115cdn\.com|anxia\.com)\/s\//, '').split('#')[0] }}</a>
+                                <template v-if="suggestion.source"><span class="source-badge" :class="suggestion.source.toLowerCase()" :data-publish-date="suggestion.publish_date ? ' · ' + formatPublishDate(suggestion.publish_date, suggestion.pansou_source, suggestion.source) : ''">{{ suggestion.source }}</span></template>
+                                <span v-if="getSuggestionSize(suggestion) > 0" class="suggestion-size">{{ getSuggestionSize(suggestion) | size }}</span>
+                              </small>
+                            </div>
+                          </div>
+                        </div>
                         <div class="input-group-append">
+                          <button v-if="taskProviderOf(task) !== '115'" class="btn btn-primary" type="button" @click="searchSuggestions(task.__originalIndex !== undefined ? task.__originalIndex : index, task.taskname)" title="搜索夸克分享，从列表里选一个">
+                            <i v-if="smart_param.isSearching && smart_param.index === (task.__originalIndex !== undefined ? task.__originalIndex : index)" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
+                            <i v-else class="bi bi-search"></i>
+                          </button>
                           <button class="btn btn-outline-secondary task-tmdb-bind" :class="{'file-manager-tmdb-bound': task.tmdb_id}" type="button" @click="openTmdbBind(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" :title="task.tmdb_id ? ('已绑定 ' + (task.tmdb_title || '')) : '绑定 TMDB，并按推荐文件夹填写保存路径'">
                             <img src="./static/images/TMDB.svg" class="tmdb-icon" alt="TMDB">
                           </button>
@@ -1419,6 +1454,20 @@
                           </div>
                           <div class="input-group-text" title="豆瓣搜索">
                             <a target="_blank" :href="`https://search.douban.com/movie/subject_search?search_text=${cleanTaskNameForSearch(task.taskname)}`"><img src="./static/images/Douban.svg" class="douban-icon"></a>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="form-group row" v-if="taskProviderOf(task) !== '115'" title="支持子目录链接。搜索后从列表里选一个分享，再点转存当前文件夹写入这里">
+                    <label class="col-sm-2 col-form-label">分享链接</label>
+                    <div class="col-sm-10">
+                      <div class="input-group">
+                        <input type="text" name="shareurl[]" class="form-control" v-model="task.shareurl" placeholder="必填，搜索后从列表里选择" @blur="changeShareurl(task)">
+                        <div class="input-group-append" v-if="task.shareurl">
+                          <button type="button" class="btn btn-outline-secondary" @click="fileSelect.selectDir=true;fileSelect.previewRegex=false;showShareSelect(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="选择需转存的文件夹"><i class="bi bi-folder"></i></button>
+                          <div class="input-group-text">
+                            <a target="_blank" :href="task.shareurl"><i class="bi bi-link-45deg"></i></a>
                           </div>
                         </div>
                       </div>
@@ -2864,8 +2913,42 @@
                         <option value="115">115网盘</option>
                       </select>
                     </div>
-                    <input type="text" name="taskname[]" class="form-control" v-model="createTask.taskData.taskname" placeholder="必填" @focus="focusTaskname(-1, createTask.taskData)" @input="changeTaskname(-1, createTask.taskData)">
+                    <input type="text" name="taskname[]" class="form-control" v-model="createTask.taskData.taskname" placeholder="必填" @focus="if (taskProviderOf(createTask.taskData) !== '115') smart_param.showSuggestions=true; focusTaskname(-1, createTask.taskData)" @input="changeTaskname(-1, createTask.taskData)">
+                    <div class="dropdown-menu show task-suggestions" v-if="taskProviderOf(createTask.taskData) !== '115' && smart_param.showSuggestions && smart_param.index === -1 && (smart_param.taskSuggestions.success || smart_param.isSearching)">
+                      <div class="task-suggestions-inner">
+                        <div class="dropdown-item text-muted" v-if="smart_param.isSearching" style="font-size:14px; padding: 0 8px; text-align: left;">
+                          <span v-if="smart_param.validating">
+                            <i class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
+                            正在验证链接有效性...（{{ smart_param.validateProgress.current }}/{{ smart_param.validateProgress.total }}）<span v-if="smart_param.validateProgress.valid > 0">已找到 {{ smart_param.validateProgress.valid }} 个有效链接</span>
+                          </span>
+                          <span v-else>正在搜索资源...</span>
+                        </div>
+                        <div class="dropdown-item text-muted" v-else style="font-size:14px; padding-left: 8px; text-align: left;">
+                          {{ smart_param.taskSuggestions.message ? smart_param.taskSuggestions.message : smart_param.taskSuggestions.data && smart_param.taskSuggestions.data.length ? `以下资源由 ${(smart_param.taskSuggestions.source || '').replace(/,\s*/g, '、')} 搜索提供（仅显示有效链接，共 ${(smart_param.taskSuggestions.data || []).length} 个），如有侵权请联系资源发布方` : "未搜索到有效资源" }}
+                        </div>
+                        <div
+                          v-for="(suggestion, suggestionIndex) in smart_param.taskSuggestions.data || []"
+                          :key="'create-' + (suggestion.shareurl || '') + '_' + (suggestion.taskname || '') + '_' + (suggestion.publish_date || '')"
+                          class="dropdown-item cursor-pointer"
+                          :class="{ 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
+                          @click.prevent="selectSuggestion(-1, suggestion)"
+                          style="font-size: 14px;"
+                          :title="getSuggestionHoverTitle(suggestion, suggestionIndex)"
+                        >
+                          <span v-html="suggestion.verify ? '✅': ''"></span> {{ suggestion.taskname }}
+                          <small class="text-muted">
+                            <a :href="suggestion.shareurl" target="_blank" @click.stop> · {{ suggestion.shareurl.replace(/^https?:\/\/(?:pan\.(?:quark|qoark)\.cn|115\.com|115cdn\.com|anxia\.com)\/s\//, '').split('#')[0] }}</a>
+                            <template v-if="suggestion.source"><span class="source-badge" :class="suggestion.source.toLowerCase()" :data-publish-date="suggestion.publish_date ? ' · ' + formatPublishDate(suggestion.publish_date, suggestion.pansou_source, suggestion.source) : ''">{{ suggestion.source }}</span></template>
+                            <span v-if="getSuggestionSize(suggestion) > 0" class="suggestion-size">{{ getSuggestionSize(suggestion) | size }}</span>
+                          </small>
+                        </div>
+                      </div>
+                    </div>
                     <div class="input-group-append">
+                      <button v-if="taskProviderOf(createTask.taskData) !== '115'" class="btn btn-primary" type="button" @click="searchSuggestions(-1, createTask.taskData.taskname)" title="搜索夸克分享，从列表里选一个">
+                        <i v-if="smart_param.isSearching && smart_param.index === -1" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
+                        <i v-else class="bi bi-search"></i>
+                      </button>
                       <button class="btn btn-outline-secondary task-tmdb-bind" :class="{'file-manager-tmdb-bound': createTask.taskData.tmdb_id}" type="button" @click="openTmdbBind(-1, createTask.taskData)" :title="createTask.taskData.tmdb_id ? ('已绑定 ' + (createTask.taskData.tmdb_title || '')) : '绑定 TMDB，并按推荐文件夹填写保存路径'">
                         <img src="./static/images/TMDB.svg" class="tmdb-icon" alt="TMDB">
                       </button>
@@ -2877,6 +2960,20 @@
                       </div>
                       <div class="input-group-text" title="豆瓣搜索">
                         <a target="_blank" :href="`https://search.douban.com/movie/subject_search?search_text=${cleanTaskNameForSearch(createTask.taskData.taskname)}`"><img src="./static/images/Douban.svg" class="douban-icon"></a>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="form-group row" v-if="taskProviderOf(createTask.taskData) !== '115'" title="支持子目录链接。搜索后从列表里选一个分享，再点转存当前文件夹写入这里">
+                <label class="col-sm-2 col-form-label">分享链接</label>
+                <div class="col-sm-10">
+                  <div class="input-group">
+                    <input type="text" name="shareurl[]" class="form-control" v-model="createTask.taskData.shareurl" placeholder="必填，搜索后从列表里选择" @blur="changeShareurl(createTask.taskData)" @input="onEditTaskShareurlInput">
+                    <div class="input-group-append" v-if="createTask.taskData.shareurl">
+                      <button type="button" class="btn btn-outline-secondary" @click="fileSelect.selectDir=true;fileSelect.previewRegex=false;showShareSelect(-1)" title="选择需转存的文件夹"><i class="bi bi-folder"></i></button>
+                      <div class="input-group-text">
+                        <a target="_blank" :href="createTask.taskData.shareurl"><i class="bi bi-link-45deg"></i></a>
                       </div>
                     </div>
                   </div>
@@ -10798,6 +10895,17 @@
         },
         changeTaskname(index, task) {
           this.syncSavePathWithTaskname(index, task);
+          if (this.taskProviderOf(task) === '115') return;
+          if (this.smart_param.searchTimer) {
+            clearTimeout(this.smart_param.searchTimer);
+          }
+          this.smart_param.searchTimer = setTimeout(() => {
+            const autoSearchEnabledOnEdit =
+              (this.formData.task_settings || {}).auto_search_resources_on_edit !== 'disabled';
+            if (autoSearchEnabledOnEdit) {
+              this.searchSuggestions(index, task.taskname, 0);
+            }
+          }, 1000);
         },
         qualityPriorityOf(task) {
           const value = String((task && task.quality_priority) || '').trim().toLowerCase();
@@ -18144,6 +18252,10 @@
             this.createTask.error = '保存路径不能为空';
             return;
           }
+          if (this.taskProviderOf(this.createTask.taskData) !== '115' && !(this.createTask.taskData.shareurl || '').trim()) {
+            this.createTask.error = '请搜索并选择一个夸克分享链接';
+            return;
+          }
 
           this.createTask.loading = true;
           this.createTask.error = null;
@@ -18210,6 +18322,10 @@
           }
           if (!this.createTask.taskData.savepath.trim()) {
             this.createTask.error = '保存路径不能为空';
+            return;
+          }
+          if (this.taskProviderOf(this.createTask.taskData) !== '115' && !(this.createTask.taskData.shareurl || '').trim()) {
+            this.createTask.error = '请搜索并选择一个夸克分享链接';
             return;
           }
 
@@ -18285,6 +18401,10 @@
           }
           if (!this.createTask.taskData.savepath.trim()) {
             this.createTask.error = '保存路径不能为空';
+            return;
+          }
+          if (this.taskProviderOf(this.createTask.taskData) !== '115' && !(this.createTask.taskData.shareurl || '').trim()) {
+            this.createTask.error = '请搜索并选择一个夸克分享链接';
             return;
           }
 
@@ -18364,6 +18484,10 @@
             this.createTask.error = '保存路径不能为空';
             return;
           }
+          if (this.taskProviderOf(this.createTask.taskData) !== '115' && !(this.createTask.taskData.shareurl || '').trim()) {
+            this.createTask.error = '请搜索并选择一个夸克分享链接';
+            return;
+          }
 
           this.createTask.loading = true;
           this.createTask.error = null;
@@ -18441,6 +18565,10 @@
           }
           if (!this.createTask.taskData.savepath.trim()) {
             this.createTask.error = '保存路径不能为空';
+            return;
+          }
+          if (this.taskProviderOf(this.createTask.taskData) !== '115' && !(this.createTask.taskData.shareurl || '').trim()) {
+            this.createTask.error = '请搜索并选择一个夸克分享链接';
             return;
           }
 
