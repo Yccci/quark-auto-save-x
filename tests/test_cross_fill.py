@@ -108,7 +108,11 @@ class CrossFillTests(unittest.TestCase):
     def test_temp_file_removed_after_success_and_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             store = JobStore(os.path.join(directory, "jobs.json"))
-            settings = cross_fill_settings({"cross_fill_tmp_path": directory})
+            settings = cross_fill_settings({
+                "cross_fill_tmp_path": directory,
+                "cross_fill_file_interval_seconds": 5,
+            })
+            settings["file_interval_seconds"] = 0
 
             def download(_account, _job, dest, _settings, progress, _cancel):
                 with open(dest, "wb") as handle:
