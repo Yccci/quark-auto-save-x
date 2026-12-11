@@ -1828,16 +1828,22 @@
                 <!-- 桌面端账号选择 -->
                 <div class="d-flex align-items-center file-manager-rule-bar">
                   <div class="input-group-prepend">
+                    <select class="form-control save-path-preset-select naming-mode-select file-manager-provider-select" v-model="fileManager.provider" @change="onFileManagerProviderChange" title="切换文件整理使用的网盘">
+                      <option value="quark">夸克网盘</option>
+                      <option value="115">115网盘</option>
+                    </select>
+                  </div>
+                  <div class="input-group-prepend" v-if="fileManager.provider !== '115'">
                     <span class="input-group-text">夸克账号</span>
                   </div>
-                  <div class="position-relative" style="flex: 1;">
+                  <div class="position-relative" style="flex: 1;" v-if="fileManager.provider !== '115'">
                     <select class="form-control task-filter-select file-manager-input file-manager-account-select" v-model="fileManager.selectedAccountIndex" @change="onAccountChange">
                       <option v-for="(account, index) in accountsDetail" :key="index" :value="index">{{ account.display_text }}</option>
                     </select>
                   </div>
-                  <button type="button" class="btn btn-outline-plex batch-rename-btn" v-if="formData.plugins && formData.plugins.plex && formData.plugins.plex.url && formData.plugins.plex.token && formData.plugins.plex.quark_root_path && formData.button_display.refresh_plex !== 'disabled'" @click="refreshFileManagerPlexLibrary" title="刷新Plex媒体库"><img src="./static/images/Plex.svg" class="plex-icon"></button>
-                  <button type="button" class="btn btn-outline-alist batch-rename-btn" v-if="formData.plugins && formData.plugins.alist && formData.plugins.alist.url && formData.plugins.alist.token && formData.plugins.alist.storage_id && formData.button_display.refresh_alist !== 'disabled'" @click="refreshFileManagerAlistDirectory" title="刷新AList目录"><img src="https://cdn.jsdelivr.net/gh/alist-org/logo@main/logo.svg" class="alist-icon"></button>
-                  <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="createNewFolder" title="新建文件夹">
+                  <button type="button" class="btn btn-outline-plex batch-rename-btn" v-if="fileManager.provider !== '115' && formData.plugins && formData.plugins.plex && formData.plugins.plex.url && formData.plugins.plex.token && formData.plugins.plex.quark_root_path && formData.button_display.refresh_plex !== 'disabled'" @click="refreshFileManagerPlexLibrary" title="刷新Plex媒体库"><img src="./static/images/Plex.svg" class="plex-icon"></button>
+                  <button type="button" class="btn btn-outline-alist batch-rename-btn" v-if="fileManager.provider !== '115' && formData.plugins && formData.plugins.alist && formData.plugins.alist.url && formData.plugins.alist.token && formData.plugins.alist.storage_id && formData.button_display.refresh_alist !== 'disabled'" @click="refreshFileManagerAlistDirectory" title="刷新AList目录"><img src="https://cdn.jsdelivr.net/gh/alist-org/logo@main/logo.svg" class="alist-icon"></button>
+                  <button type="button" class="btn btn-outline-primary batch-rename-btn" v-if="fileManager.provider !== '115'" @click="createNewFolder" title="新建文件夹">
                     <i class="bi bi-folder-plus"></i>
                   </button>
                   <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="refreshCurrentFolderCache" title="刷新当前目录缓存">
@@ -1849,15 +1855,21 @@
                   <div class="d-flex align-items-center">
                     <div class="input-group" style="flex: 1;">
                       <div class="input-group-prepend">
+                        <select class="form-control save-path-preset-select naming-mode-select file-manager-provider-select" v-model="fileManager.provider" @change="onFileManagerProviderChange" title="切换文件整理使用的网盘">
+                          <option value="quark">夸克网盘</option>
+                          <option value="115">115网盘</option>
+                        </select>
+                      </div>
+                      <div class="input-group-prepend" v-if="fileManager.provider !== '115'">
                         <span class="input-group-text">夸克账号</span>
                       </div>
-                      <select class="form-control task-filter-select file-manager-account-select" v-model="fileManager.selectedAccountIndex" @change="onAccountChange">
+                      <select v-if="fileManager.provider !== '115'" class="form-control task-filter-select file-manager-account-select" v-model="fileManager.selectedAccountIndex" @change="onAccountChange">
                         <option v-for="(account, index) in accountsDetail" :key="index" :value="index">{{ account.display_text }}</option>
                       </select>
                     </div>
-                    <button type="button" class="btn btn-outline-plex batch-rename-btn" v-if="formData.plugins && formData.plugins.plex && formData.plugins.plex.url && formData.plugins.plex.token && formData.plugins.plex.quark_root_path && formData.button_display.refresh_plex !== 'disabled'" @click="refreshFileManagerPlexLibrary" title="刷新Plex媒体库"><img src="./static/images/Plex.svg" class="plex-icon"></button>
-                    <button type="button" class="btn btn-outline-alist batch-rename-btn" v-if="formData.plugins && formData.plugins.alist && formData.plugins.alist.url && formData.plugins.alist.token && formData.plugins.alist.storage_id && formData.button_display.refresh_alist !== 'disabled'" @click="refreshFileManagerAlistDirectory" title="刷新AList目录"><img src="https://cdn.jsdelivr.net/gh/alist-org/logo@main/logo.svg" class="alist-icon"></button>
-                    <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="createNewFolder" title="新建文件夹">
+                    <button type="button" class="btn btn-outline-plex batch-rename-btn" v-if="fileManager.provider !== '115' && formData.plugins && formData.plugins.plex && formData.plugins.plex.url && formData.plugins.plex.token && formData.plugins.plex.quark_root_path && formData.button_display.refresh_plex !== 'disabled'" @click="refreshFileManagerPlexLibrary" title="刷新Plex媒体库"><img src="./static/images/Plex.svg" class="plex-icon"></button>
+                    <button type="button" class="btn btn-outline-alist batch-rename-btn" v-if="fileManager.provider !== '115' && formData.plugins && formData.plugins.alist && formData.plugins.alist.url && formData.plugins.alist.token && formData.plugins.alist.storage_id && formData.button_display.refresh_alist !== 'disabled'" @click="refreshFileManagerAlistDirectory" title="刷新AList目录"><img src="https://cdn.jsdelivr.net/gh/alist-org/logo@main/logo.svg" class="alist-icon"></button>
+                    <button type="button" class="btn btn-outline-primary batch-rename-btn" v-if="fileManager.provider !== '115'" @click="createNewFolder" title="新建文件夹">
                       <i class="bi bi-folder-plus"></i>
                     </button>
                     <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="refreshCurrentFolderCache" title="刷新当前目录缓存">
@@ -3606,7 +3618,12 @@
         fileManager: {
           hasLoaded: false, // 标记是否已完成首次加载
           // 当前文件夹ID - 根据localStorage和账号索引决定初始目录
+          provider: localStorage.getItem('quarkAutoSave_fileManagerProvider') === '115' ? '115' : 'quark',
           currentFolder: (() => {
+            const provider = localStorage.getItem('quarkAutoSave_fileManagerProvider') === '115' ? '115' : 'quark';
+            if (provider === '115') {
+              return localStorage.getItem('quarkAutoSave_fileManagerLastFolder_115') || 'root';
+            }
             const selectedAccountIndex = parseInt(localStorage.getItem('quarkAutoSave_selectedAccountIndex') || '0');
             return localStorage.getItem(`quarkAutoSave_fileManagerLastFolder_${selectedAccountIndex}`) || 'root';
           })(),
@@ -9033,13 +9050,29 @@
           }
         },
 
+        fileManagerFolderStorageKey() {
+          if (this.fileManager.provider === '115') return 'quarkAutoSave_fileManagerLastFolder_115';
+          return `quarkAutoSave_fileManagerLastFolder_${this.fileManager.selectedAccountIndex}`;
+        },
+        onFileManagerProviderChange() {
+          if (this.fileManager.provider !== '115') this.fileManager.provider = 'quark';
+          localStorage.setItem('quarkAutoSave_fileManagerProvider', this.fileManager.provider);
+          this.clearFileManagerSelection();
+          this.fileManager.currentPage = 1;
+          this.loadFileListWithFallback(localStorage.getItem(this.fileManagerFolderStorageKey()) || 'root');
+        },
+        rejectFileManager115Mutation() {
+          if (this.fileManager.provider !== '115') return false;
+          this.showToast('115 目前只支持浏览目录');
+          return true;
+        },
         onAccountChange() {
           // 保存选中的账号索引到localStorage
           localStorage.setItem('quarkAutoSave_selectedAccountIndex', this.fileManager.selectedAccountIndex.toString());
           this.clearFileManagerSelection();
 
           // 获取新账号最后一次访问的目录
-          const newAccountLastFolder = localStorage.getItem(`quarkAutoSave_fileManagerLastFolder_${this.fileManager.selectedAccountIndex}`) || 'root';
+          const newAccountLastFolder = localStorage.getItem(this.fileManagerFolderStorageKey()) || 'root';
 
           // 重置页码并切换到新账号的最后访问目录
           this.fileManager.currentPage = 1;
@@ -9066,6 +9099,7 @@
             page_size: this.fileManager.pageSize,
             page: this.fileManager.currentPage,
             account_index: this.fileManager.selectedAccountIndex,
+            provider: this.fileManager.provider === '115' ? '115' : 'quark',
             force_refresh: true,  // 强制刷新参数
             timestamp: Date.now() // 添加时间戳避免缓存
           };
@@ -9149,6 +9183,7 @@
             page_size: this.fileManager.pageSize,
             page: 1, // 使用第一页来刷新缓存
             account_index: this.fileManager.selectedAccountIndex,
+            provider: this.fileManager.provider === '115' ? '115' : 'quark',
             force_refresh: true  // 强制刷新参数
           };
 
@@ -9181,6 +9216,7 @@
         },
         // 新建文件夹
         createNewFolder() {
+          if (this.rejectFileManager115Mutation()) return;
           // 检查是否有文件正在编辑状态
           const editingFile = this.fileManager.fileList.find(file => file._editing);
           if (editingFile) {
@@ -15815,7 +15851,7 @@
           }
           
           // 保存当前目录到localStorage（为每个账号单独保存）
-          localStorage.setItem(`quarkAutoSave_fileManagerLastFolder_${this.fileManager.selectedAccountIndex}`, folderId);
+          localStorage.setItem(this.fileManagerFolderStorageKey(), folderId);
           
           // 重置页码并加载新文件夹内容，不显示加载动画
           this.fileManager.currentPage = 1;
@@ -15837,6 +15873,7 @@
             page_size: this.fileManager.pageSize,
             page: this.fileManager.currentPage,
             account_index: this.fileManager.selectedAccountIndex,
+            provider: this.fileManager.provider === '115' ? '115' : 'quark',
             ...overrides
           };
         },
@@ -15910,6 +15947,7 @@
         },
         // 当前行是否有任意可显示的操作按钮
         showFileManagerActionBar(file) {
+          if (this.fileManager.provider === '115') return false;
           return this.showFileManagerRenameBtn(file)
             || this.showFileManagerExtractBtn(file)
             || this.showFileManagerMoveBtn(file)
@@ -16300,11 +16338,16 @@
           }
         },
         previewAndRename() {
+          if (this.rejectFileManager115Mutation()) return;
           // 显示文件整理页面的命名预览模态框
           this.showFileManagerNamingPreview();
         },
         
         showFileManagerNamingPreview(folderId) {
+          if (this.fileManager.provider === '115') {
+            this.showToast('115 目前只支持浏览目录');
+            return;
+          }
           // 显示文件整理页面的命名预览模态框（区别于任务配置的命名预览）
           this.fileSelect.selectShare = false;
           this.fileSelect.selectDir = true;
@@ -16388,6 +16431,7 @@
                   include_folders: this.fileManager.include_folders,
                   // 添加账号索引参数，使用文件整理页面选中的账号
                   account_index: this.fileManager.selectedAccountIndex,
+                  provider: this.fileManager.provider === '115' ? '115' : 'quark',
                   // 强制刷新缓存
                   force_refresh: true
                 }
@@ -16507,6 +16551,7 @@
         },
         // 开始重命名文件
         startRenameFile(file) {
+          if (this.rejectFileManager115Mutation()) return;
           // 多选时打开命名预览，仅处理选中项目
           if (this.fileManager.selectedFiles.length > 1 && this.fileManager.selectedFiles.includes(file.fid)) {
             this.previewAndRename();
@@ -16527,6 +16572,7 @@
         },
         // 开始移动文件或文件夹
         startMoveFile(file) {
+          if (this.rejectFileManager115Mutation()) return;
           // 设置移动模式相关参数
           this.fileSelect.moveMode = true;
           this.fileSelect.moveFileIds = this.fileManager.selectedFiles.length > 0 && this.fileManager.selectedFiles.includes(file.fid)
@@ -16558,6 +16604,7 @@
         },
         // 开始云解压文件（支持多选：选中多个压缩文件时，点击任意一个的云解压按钮将解压全部选中的压缩包）
         startExtractFile(file) {
+          if (this.rejectFileManager115Mutation()) return;
           // 如果是文件夹，不允许解压
           if (file.dir) {
             this.showToast('暂不支持解压文件夹');
@@ -16724,6 +16771,10 @@
         },
         // 保存重命名
         saveRenameFile(file) {
+          if (this.rejectFileManager115Mutation()) {
+            this.cancelRenameFile(file);
+            return;
+          }
           if (!file._editing) return;
 
           const newName = file._editingName.trim();
@@ -16831,7 +16882,8 @@
             order: this.fileManager.sortOrder,
             page_size: this.fileManager.pageSize,
             page: this.fileManager.currentPage,
-            account_index: this.fileManager.selectedAccountIndex
+            account_index: this.fileManager.selectedAccountIndex,
+            provider: this.fileManager.provider === '115' ? '115' : 'quark'
           };
 
           axios.get('/file_list', { params })
@@ -16897,7 +16949,8 @@
             order: this.fileManager.sortOrder,
             page_size: this.fileManager.pageSize,
             page: this.fileManager.currentPage,
-            account_index: this.fileManager.selectedAccountIndex
+            account_index: this.fileManager.selectedAccountIndex,
+            provider: this.fileManager.provider === '115' ? '115' : 'quark'
           };
 
           axios.get('/file_list', { params })
@@ -16933,7 +16986,8 @@
             order: this.fileManager.sortOrder,
             page_size: this.fileManager.pageSize,
             page: this.fileManager.currentPage,
-            account_index: this.fileManager.selectedAccountIndex
+            account_index: this.fileManager.selectedAccountIndex,
+            provider: this.fileManager.provider === '115' ? '115' : 'quark'
           };
 
           axios.get('/file_list', { params })
@@ -16948,6 +17002,16 @@
                 // 检测当前的命名模式
                 this.detectFileManagerNamingMode();
               } else {
+                const message = (response.data && response.data.message) || '';
+                if (this.fileManager.provider === '115' && (message.indexOf('登录') >= 0 || message.indexOf('Cookie') >= 0)) {
+                  this.showToast(message);
+                  this.fileManager.fileList = [];
+                  this.fileManager.total = 0;
+                  this.fileManager.totalPages = 0;
+                  this.fileManager.paths = [];
+                  this.fileManager.hasLoaded = true;
+                  return;
+                }
                 // 如果获取文件列表失败，可能是目录在新账号中不存在
                 console.warn('当前目录在新账号中不存在，自动切换到根目录:', response.data.message);
                 this.fallbackToRoot();
@@ -16966,7 +17030,7 @@
           this.fileManager.currentPage = 1;
 
           // 更新localStorage中的当前目录（为每个账号单独保存）
-          localStorage.setItem(`quarkAutoSave_fileManagerLastFolder_${this.fileManager.selectedAccountIndex}`, 'root');
+          localStorage.setItem(this.fileManagerFolderStorageKey(), 'root');
 
           // 重新加载根目录
           this.loadFileListWithoutLoading('root');
@@ -17045,6 +17109,7 @@
           }
         },
         deleteSelectedFilesForManager(clickedFid, clickedFname, isDir, deleteRecords = false) {
+          if (this.rejectFileManager115Mutation()) return;
           // 无选中时，删除当前点击的单个项目
           if (this.fileManager.selectedFiles.length === 0) {
             this.deleteFile({ fid: clickedFid, file_name: clickedFname, dir: isDir });

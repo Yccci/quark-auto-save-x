@@ -5832,29 +5832,39 @@ def get_file_list():
     account_index = int(request.args.get("account_index", 0))
     force_refresh = request.args.get("force_refresh", "false").lower() == "true"  # 新增账号索引参数
 
+    provider = str(request.args.get("provider") or "quark").strip()
+    if provider not in ("quark", "115"):
+        provider = "quark"
+
     try:
-        # 验证账号索引
-        if account_index < 0 or account_index >= len(config_data["cookie"]):
-            return jsonify({"success": False, "message": "账号索引无效"})
-
-        # 初始化夸克网盘客户端
-        account = Quark(config_data["cookie"][account_index], account_index)
-
-        # 获取文件列表
-        if folder_id == "root":
-            folder_id = "0"  # 根目录的ID为0
-            paths = []  # 根目录没有路径
+        paths = []
+        account = None
+        if provider == "115":
+            if folder_id in ("root", "", "0"):
+                folder_id = "0"
+            cache_key = f"115_{folder_id}_{sort_by}_{order}"
         else:
-            # 获取当前文件夹的路径
-            paths = account.get_paths(folder_id)
+            # 验证账号索引
+            if account_index < 0 or account_index >= len(config_data["cookie"]):
+                return jsonify({"success": False, "message": "账号索引无效"})
+
+            # 初始化夸克网盘客户端
+            account = Quark(config_data["cookie"][account_index], account_index)
+
+            # 获取文件列表
+            if folder_id == "root":
+                folder_id = "0"  # 根目录的ID为0
+                paths = []  # 根目录没有路径
+            else:
+                # 获取当前文件夹的路径
+                paths = account.get_paths(folder_id)
+            cache_key = f"{account_index}_{folder_id}_{sort_by}_{order}"
 
         # 获取性能配置
         perf_config = get_performance_config()
         api_page_size = perf_config.get("api_page_size", 200)
         cache_expire_time = perf_config.get("cache_expire_time", 30)
 
-        # 缓存键
-        cache_key = f"{account_index}_{folder_id}_{sort_by}_{order}"
         current_time = time.time()
 
         # 检查缓存（除非强制刷新）
@@ -5865,6 +5875,10 @@ def get_file_list():
                     if current_time - cache_time < cache_expire_time:
                         # 使用缓存数据
                         cached_files = cache_data
+                        cached_paths = paths
+                        if isinstance(cache_data, dict):
+                            cached_files = cache_data.get("files") or []
+                            cached_paths = cache_data.get("paths") or []
                         total = len(cached_files)
                         start_idx = (page - 1) * page_size
                         end_idx = min(start_idx + page_size, total)
@@ -5875,7 +5889,7 @@ def get_file_list():
                             "data": {
                                 "list": paginated_files,
                                 "total": total,
-                                "paths": paths
+                                "paths": cached_paths
                             }
                         })
         else:
@@ -5885,7 +5899,20 @@ def get_file_list():
                     del file_list_cache[cache_key]
 
         # 无论分页还是全部模式，都必须获取所有文件才能进行正确的全局排序
-        files = account.ls_dir(folder_id, page_size=api_page_size)
+        if provider == "115":
+            cookie = str(config_data.get("cookie_115") or "").strip()
+            if not cookie:
+                return jsonify({"success": False, "message": "请先在系统配置里扫码登录 115"})
+            from app.sdk.pan115_share import list_115_own_folder
+            listed = list_115_own_folder(
+                cookie,
+                folder_id,
+                rate_limit_seconds=_clamp_115_rate_limit_seconds(config_data.get("api_115_rate_limit_seconds", 0.35)),
+            )
+            files = listed.get("files") or []
+            paths = listed.get("paths") or []
+        else:
+            files = account.ls_dir(folder_id, page_size=api_page_size)
 
         if isinstance(files, dict) and files.get("error"):
             # 检查是否是目录不存在的错误
@@ -5939,7 +5966,8 @@ def get_file_list():
 
         # 更新缓存
         with cache_lock:
-            file_list_cache[cache_key] = (sorted_files, current_time)
+            cached_payload = sorted_files if provider != "115" else {"files": sorted_files, "paths": paths}
+            file_list_cache[cache_key] = (cached_payload, current_time)
 
         # 分页
         start_idx = (page - 1) * page_size

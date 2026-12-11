@@ -314,6 +314,110 @@ def _is_duplicate_receive(result: dict) -> bool:
     return any(hint in text for hint in ("文件已接收", "无需重复接收", "已接收"))
 
 
+def _own_entry_id(value) -> str:
+    return str(value or "").strip()
+
+
+def _own_file_item(item: dict) -> Optional[dict]:
+    if not isinstance(item, dict):
+        return None
+    name = str(item.get("n") or item.get("name") or item.get("file_name") or "").strip()
+    if not name:
+        return None
+    folder_id = _folder_id_of(item)
+    updated_at = _to_updated_at_ms(item.get("te") or item.get("t") or item.get("tu") or item.get("tp") or item.get("updated_at"))
+    if folder_id:
+        try:
+            include_items = int(item.get("fc") or item.get("count") or item.get("include_items") or 0)
+        except (TypeError, ValueError):
+            include_items = 0
+        return {
+            "fid": folder_id,
+            "file_name": name,
+            "dir": True,
+            "size": 0,
+            "include_items": include_items,
+            "updated_at": updated_at,
+        }
+    file_id = _own_entry_id(item.get("fid") or item.get("file_id"))
+    if not file_id:
+        return None
+    try:
+        size = int(item.get("s") or item.get("size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    return {
+        "fid": file_id,
+        "file_name": name,
+        "dir": False,
+        "size": size,
+        "updated_at": updated_at,
+    }
+
+
+def _own_paths(raw) -> List[dict]:
+    if not isinstance(raw, list):
+        return []
+    paths = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        fid = _own_entry_id(item.get("cid") or item.get("fid") or item.get("file_id"))
+        name = str(item.get("name") or item.get("n") or item.get("file_name") or "").strip()
+        if not fid or fid == "0" or name in ("", "根目录", "全部文件"):
+            continue
+        paths.append({"fid": fid, "name": name})
+    return paths
+
+
+def list_115_own_folder(
+    cookie: str,
+    cid: str = "0",
+    rate_limit_seconds: float = 0.35,
+    http_get: Optional[Callable] = None,
+) -> dict:
+    """读取 115 自己的目录，返回和夸克文件列表相近的文件与面包屑。"""
+    cookie = str(cookie or "").strip()
+    if not cookie:
+        raise RuntimeError("请先在系统配置里扫码登录 115")
+    parent = _own_entry_id(cid) or "0"
+    if parent == "root":
+        parent = "0"
+    getter = http_get or _default_http_get
+    files = []
+    paths = []
+    offset = 0
+    for _page in range(_MAX_PAGES):
+        query = urllib.parse.urlencode({
+            "aid": 1,
+            "cid": parent,
+            "o": "file_name",
+            "asc": 1,
+            "offset": offset,
+            "show_dir": 1,
+            "limit": _PAGE_LIMIT,
+            "format": "json",
+        })
+        _throttle(rate_limit_seconds)
+        result = getter(f"https://webapi.115.com/files?{query}", _headers(cookie), 45)
+        if not isinstance(result, dict) or not result.get("state"):
+            detail = _result_message(result if isinstance(result, dict) else {}, "读取 115 目录失败")
+            raise RuntimeError(detail)
+        if not paths:
+            paths = _own_paths(result.get("path"))
+        batch = result.get("data") or []
+        if not isinstance(batch, list):
+            batch = []
+        for item in batch:
+            mapped = _own_file_item(item)
+            if mapped:
+                files.append(mapped)
+        if len(batch) < _PAGE_LIMIT:
+            break
+        offset += len(batch)
+    return {"files": files, "paths": paths}
+
+
 def _list_own_children(cookie: str, parent_cid: str, rate_limit_seconds: float, http_get: Callable) -> List[dict]:
     children = []
     offset = 0

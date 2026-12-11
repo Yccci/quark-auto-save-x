@@ -5359,6 +5359,14 @@ tr.selected-file .file-size-cell .delete-record-btn {
   margin-bottom: 8px !important;
 }
 
+.file-manager-account-selector .file-manager-provider-select {
+  width: auto;
+  min-width: 7.5rem;
+  max-width: 8.5rem;
+  flex: 0 0 auto;
+  margin-right: 8px;
+}
+
 /* 账号选择下拉框样式 */
 .file-manager-account-select {
   padding-left: 8px !important;
