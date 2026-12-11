@@ -2414,6 +2414,10 @@ def get_data():
     # 初始化TMDB配置（如果不存在）
     if "tmdb_api_key" not in data:
         data["tmdb_api_key"] = ""
+    if "cookie_115" not in data:
+        data["cookie_115"] = ""
+    if "cookie_115_app" not in data:
+        data["cookie_115_app"] = "wechatmini"
 
     # 初始化搜索来源默认结构
     if "source" not in data or not isinstance(data.get("source"), dict):
@@ -4083,6 +4087,115 @@ def get_share_author():
 
 
 # 获取分享详情接口
+@app.route("/pan115/qrcode/apps")
+def pan115_qrcode_apps():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    from sdk.pan115_qr import get_115_qr_apps, get_115_qr_default_app
+    return jsonify({"success": True, "apps": get_115_qr_apps(), "default": get_115_qr_default_app()})
+
+
+@app.route("/pan115/qrcode/token")
+def pan115_qrcode_token():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    from sdk.pan115_qr import get_115_qrcode_token
+    try:
+        data = get_115_qrcode_token()
+    except Exception as exc:
+        return jsonify({"success": False, "message": str(exc)})
+    return jsonify({
+        "success": True,
+        "uid": str(data.get("uid") or ""),
+        "time": data.get("time", ""),
+        "sign": data.get("sign", ""),
+    })
+
+
+@app.route("/pan115/qrcode/image")
+def pan115_qrcode_image():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    uid = request.args.get("uid", "").strip()
+    if not uid:
+        return jsonify({"success": False, "message": "缺少 uid"})
+    from sdk.pan115_qr import fetch_115_qrcode_image
+    try:
+        content = fetch_115_qrcode_image(uid)
+    except Exception as exc:
+        return jsonify({"success": False, "message": str(exc)})
+    return Response(content, mimetype="image/png")
+
+
+@app.route("/pan115/qrcode/status")
+def pan115_qrcode_status():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    uid = request.args.get("uid", "").strip()
+    time_value = request.args.get("time", "")
+    sign = request.args.get("sign", "")
+    if not uid or not time_value or not sign:
+        return jsonify({"success": False, "message": "缺少二维码参数"})
+    from sdk.pan115_qr import get_115_qrcode_status
+    try:
+        status = get_115_qrcode_status(uid, time_value, sign)
+    except Exception as exc:
+        return jsonify({"success": False, "message": str(exc)})
+    return jsonify({"success": True, "status": status})
+
+
+@app.route("/pan115/qrcode/result", methods=["POST"])
+def pan115_qrcode_result():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    payload = request.json or {}
+    uid = str(payload.get("uid") or "").strip()
+    app_name = str(payload.get("app") or "").strip()
+    if not uid:
+        return jsonify({"success": False, "message": "缺少 uid"})
+    from sdk.pan115_qr import normalize_115_qr_app, post_115_qrcode_result
+    try:
+        cookie = post_115_qrcode_result(uid, app_name)
+    except Exception as exc:
+        return jsonify({"success": False, "message": str(exc)})
+    app_name = normalize_115_qr_app(app_name)
+    config_data["cookie_115"] = cookie
+    config_data["cookie_115_app"] = app_name
+    Config.write_json(CONFIG_PATH, config_data)
+    return jsonify({"success": True, "app": app_name, "cookie": cookie, "message": "扫码成功，已保存 115 Cookie"})
+
+
+@app.route("/tmdb/search")
+def tmdb_search():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    from sdk.tmdb_naming import search_tmdb_candidates
+    items, reason = search_tmdb_candidates(
+        config_data,
+        request.args.get("q", ""),
+        request.args.get("media_type", ""),
+        request.args.get("year", ""),
+    )
+    if reason and not items:
+        return jsonify({"success": False, "message": reason, "items": []})
+    return jsonify({"success": True, "items": items})
+
+
+@app.route("/tmdb/detail")
+def tmdb_detail():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    from sdk.tmdb_naming import get_tmdb_binding
+    try:
+        tmdb_id = int(request.args.get("tmdb_id") or 0)
+    except (TypeError, ValueError):
+        tmdb_id = 0
+    binding, reason = get_tmdb_binding(config_data, tmdb_id, request.args.get("media_type", "tv"))
+    if not binding:
+        return jsonify({"success": False, "message": reason or "未读取到 TMDB 详情"})
+    return jsonify({"success": True, "binding": binding})
+
+
 @app.route("/get_share_detail", methods=["GET", "POST"])
 def get_share_detail():
     if not is_login():

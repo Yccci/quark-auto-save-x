@@ -505,6 +505,26 @@
               </div>
             </div>
 
+            <div class="row title" title="115 网盘 Cookie。推荐用微信小程序、支付宝小程序或电视端扫码，避免挤掉现有登录">
+              <div class="col">
+                <h2 style="display: inline-block; font-size: 1.5rem;">115 网盘</h2>
+              </div>
+            </div>
+            <div class="mb-3">
+              <div class="d-flex flex-wrap align-items-center mb-2" style="gap: 8px;">
+                <select class="form-control" style="max-width: 220px;" v-model="pan115Qr.app">
+                  <option v-for="app in pan115QrAppList()" :key="app.value" :value="app.value">{{ app.label }}{{ app.rec ? '（推荐）' : '' }}</option>
+                </select>
+                <button type="button" class="btn btn-outline-primary" @click="start115QrLogin" :disabled="pan115Qr.loading">{{ pan115Qr.loading ? '获取中…' : '获取二维码' }}</button>
+                <span class="text-muted" style="font-size: 0.85rem;">扫码后自动写入 Cookie。也可在下方手动粘贴。</span>
+              </div>
+              <div v-if="pan115Qr.visible" class="mb-2">
+                <img class="pan115-qr-image" :src="'/pan115/qrcode/image?uid=' + encodeURIComponent(pan115Qr.uid)" alt="115 扫码二维码">
+                <div class="mt-2" :class="pan115Qr.error ? 'text-danger' : 'text-muted'" style="font-size: 0.85rem;">{{ pan115Qr.status }}</div>
+              </div>
+              <input type="text" class="form-control" v-model="formData.cookie_115" placeholder="扫码成功后自动填入，或手动粘贴 115 Cookie">
+            </div>
+
             <div class="row title" title="设置任务的定时、延迟规则与执行周期模式，查阅Wiki了解详情">
               <div class="col">
                 <h2 style="display: inline-block; font-size: 1.5rem;">定时规则</h2>
@@ -1122,6 +1142,10 @@
 
           <div v-if="activeTab === 'tasklist'">
             <div style="height: 20px;"></div>
+            <div class="btn-group task-provider-tabs" role="group">
+              <button type="button" class="btn" :class="activeTaskProvider === 'quark' ? 'btn-primary' : 'btn-outline-primary'" @click="setActiveTaskProvider('quark')">夸克网盘</button>
+              <button type="button" class="btn" :class="activeTaskProvider === '115' ? 'btn-primary' : 'btn-outline-primary'" @click="setActiveTaskProvider('115')">115网盘</button>
+            </div>
             <div class="row tasklist-filter-row" style="margin-bottom: 8px;">
               <div class="col-xl-4 col-lg-4 col-md-6 mb-2 mb-lg-0">
                 <div class="input-group">
@@ -1252,7 +1276,7 @@
             <!-- 任务列表：列表视图 -->
             <template v-if="tasklist.viewMode === 'list'">
             <div v-for="(task, index) in sortedTasklist" :key="'list-'+index" class="task mb-3" v-show="shouldShowTasklist">
-              <template v-if="(taskDirSelected == '' || task.taskname == taskDirSelected) && task.taskname.includes(taskNameFilter) && tasklistFilterByType(task) && tasklistFilterByStatus(task)">
+              <template v-if="taskMatchesProvider(task) && (taskDirSelected == '' || task.taskname == taskDirSelected) && task.taskname.includes(taskNameFilter) && tasklistFilterByType(task) && tasklistFilterByStatus(task)">
                 <hr>
                 <div class="form-group row" style="align-items:center" :title="getTaskShareSubscriptionHoverText(task)">
                   <div class="col pl-0" data-toggle="collapse" :data-target="'#collapse_'+index" aria-expanded="true" :aria-controls="'collapse_'+index">
@@ -1346,8 +1370,9 @@
                             <i v-if="smart_param.isSearching && smart_param.index === (task.__originalIndex !== undefined ? task.__originalIndex : index)" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
                             <i v-else class="bi bi-search"></i>
                           </button>
+                          <button class="btn btn-outline-secondary" type="button" @click="openTmdbBind(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" :title="task.tmdb_id ? ('已绑定 ' + (task.tmdb_title || '') ) : '绑定 TMDB，并按推荐文件夹填写保存路径'">{{ task.tmdb_id ? '已绑定' : '绑定' }}</button>
                           <div class="input-group-text" title="谷歌搜索">
-                            <a target="_blank" :href="`https://www.google.com/search?q=%22pan.quark.cn/s%22+${cleanTaskNameForSearch(task.taskname)}`"><i class="bi bi-google"></i></a>
+                            <a target="_blank" :href="taskGoogleSearchUrl(task)"><i class="bi bi-google"></i></a>
                           </div>
                           <div class="input-group-text" title="TMDB搜索">
                             <a target="_blank" :href="`https://www.themoviedb.org/search?query=${cleanTaskNameForSearch(task.taskname)}`"><img src="./static/images/TMDB.svg" class="tmdb-icon"></a>
@@ -1507,7 +1532,7 @@
                 <div class="discovery-item"
                      v-for="(task, index) in sortedTasklist"
                      :key="'poster-'+(task.taskname || index)"
-                     v-if="(taskDirSelected == '' || task.taskname == taskDirSelected) && task.taskname.includes(taskNameFilter) && tasklistFilterByType(task) && tasklistFilterByStatus(task)">
+                     v-if="taskMatchesProvider(task) && (taskDirSelected == '' || task.taskname == taskDirSelected) && task.taskname.includes(taskNameFilter) && tasklistFilterByType(task) && tasklistFilterByStatus(task)">
                   <div class="discovery-poster"
                        :title="getTaskShareSubscriptionHoverText(task)"
                        @mouseenter="handleManagementPosterHover($event, getCalendarTaskByName(task.taskname) || {})">
@@ -2636,6 +2661,48 @@
       </div>
     </div>
 
+    <div class="modal" tabindex="-1" id="tmdbBindModal">
+      <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">绑定 TMDB</h5>
+            <button type="button" class="close" data-dismiss="modal" aria-label="Close"><i class="bi bi-x-lg"></i></button>
+          </div>
+          <div class="modal-body">
+            <div class="form-row mb-2">
+              <div class="col-md-5 mb-2">
+                <input type="text" class="form-control" v-model="tmdbBind.keyword" placeholder="片名" @keyup.enter="searchTmdbBind">
+              </div>
+              <div class="col-md-3 mb-2">
+                <select class="form-control" v-model="tmdbBind.mediaType">
+                  <option value="tv">剧集</option>
+                  <option value="movie">电影</option>
+                </select>
+              </div>
+              <div class="col-md-2 mb-2">
+                <input type="text" class="form-control" v-model="tmdbBind.year" placeholder="年份">
+              </div>
+              <div class="col-md-2 mb-2">
+                <button type="button" class="btn btn-primary btn-block" @click="searchTmdbBind" :disabled="tmdbBind.loading">{{ tmdbBind.loading ? '搜索中' : '搜索' }}</button>
+              </div>
+            </div>
+            <div class="text-muted mb-2" style="font-size: 0.85rem;">{{ tmdbBind.hint || '选择条目后，保存路径会写成当前预设路径加上「片名 (年份)」，命名规则改为 TMDB 自动命名。' }}</div>
+            <div v-if="!tmdbBind.results.length" class="text-muted">暂无结果</div>
+            <div v-for="(item, itemIndex) in tmdbBind.results" :key="(item.id || itemIndex) + '-' + item.media_type" class="tmdb-bind-result">
+              <img v-if="item.poster_url" :src="item.poster_url" alt="" style="width: 56px; height: 80px; object-fit: cover; border-radius: 6px;">
+              <div v-else style="width: 56px; height: 80px; border-radius: 6px;" class="border"></div>
+              <div style="flex: 1; min-width: 0;">
+                <div><strong>{{ item.title || '未命名' }}</strong> <span class="text-muted">{{ item.media_type === 'movie' ? '电影' : '剧集' }}<template v-if="item.year"> · {{ item.year }}</template><template v-if="item.vote_average"> · {{ item.vote_average }}</template></span></div>
+                <div class="text-muted" style="font-size: 0.85rem;">{{ item.original_title }}</div>
+                <div style="font-size: 0.85rem; max-height: 3.2em; overflow: hidden;">{{ item.overview }}</div>
+              </div>
+              <button type="button" class="btn btn-success btn-sm" @click="selectTmdbBind(item)">绑定</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 模态框 文件选择 -->
     <div class="modal" tabindex="-1" id="fileSelectModal" :class="{'savepath-select-mode': isSavepathSelectModal()}">
       <div class="modal-dialog modal-lg">
@@ -2940,8 +3007,9 @@
                         <i v-if="smart_param.isSearching && smart_param.index === -1" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
                         <i v-else class="bi bi-search"></i>
                       </button>
+                      <button class="btn btn-outline-secondary" type="button" @click="openTmdbBind(-1, createTask.taskData)" :title="createTask.taskData.tmdb_id ? ('已绑定 ' + (createTask.taskData.tmdb_title || '')) : '绑定 TMDB，并按推荐文件夹填写保存路径'">{{ createTask.taskData.tmdb_id ? '已绑定' : '绑定' }}</button>
                       <div class="input-group-text" title="谷歌搜索">
-                        <a target="_blank" :href="`https://www.google.com/search?q=%22pan.quark.cn/s%22+${cleanTaskNameForSearch(createTask.taskData.taskname)}`"><i class="bi bi-google"></i></a>
+                        <a target="_blank" :href="taskGoogleSearchUrl(createTask.taskData)"><i class="bi bi-google"></i></a>
                       </div>
                       <div class="input-group-text" title="TMDB搜索">
                         <a target="_blank" :href="`https://www.themoviedb.org/search?query=${cleanTaskNameForSearch(createTask.taskData.taskname)}`"><img src="./static/images/TMDB.svg" class="tmdb-icon"></a>
@@ -3331,6 +3399,8 @@
         configHasLoaded: false,
         formData: {
           cookie: [],
+          cookie_115: "",
+          cookie_115_app: "wechatmini",
           push_config: {},
           push_notify_type: 'full',
           media_servers: {},
@@ -3450,7 +3520,8 @@
           use_sequence_naming: false,
           episode_naming: "",
           use_episode_naming: false,
-          use_tmdb_naming: false,
+          use_tmdb_naming: true,
+          provider: "quark",
           execution_mode: null, // 将在openCreateTaskModal中设置为formData.execution_mode
           auto_extract_archive: "" // 空字符串表示继承全局设置
         },
@@ -3471,6 +3542,30 @@
         taskDirs: [""],
         taskDirSelected: "",
         taskNameFilter: "",
+        activeTaskProvider: "quark",
+        pan115Qr: {
+          apps: [],
+          app: "wechatmini",
+          uid: "",
+          time: "",
+          sign: "",
+          status: "",
+          error: false,
+          loading: false,
+          visible: false,
+          timer: null,
+          attempts: 0
+        },
+        tmdbBind: {
+          index: null,
+          target: "list",
+          keyword: "",
+          mediaType: "tv",
+          year: "",
+          loading: false,
+          hint: "",
+          results: []
+        },
         taskStatusFilter: (() => {
           try {
             return localStorage.getItem('tasklist_status_filter') || '';
@@ -4100,6 +4195,9 @@
               if (!this.tasklistFilterByType(task)) {
                 return false;
               }
+              if (!this.taskMatchesProvider(task)) {
+                return false;
+              }
               return this.tasklistFilterByStatus(task);
             });
           } catch (e) {
@@ -4411,7 +4509,7 @@
           
           const taskNames = new Set();
           this.formData.tasklist.forEach(task => {
-            if (task.taskname) {
+            if (task.taskname && this.taskMatchesProvider(task)) {
               taskNames.add(task.taskname);
             }
           });
@@ -4827,6 +4925,7 @@
       },
       mounted() {
         this.fetchData();
+        this.load115QrApps();
         this.checkNewVersion();
         this.fetchUserInfo(); // 获取用户信息
         this.fetchAccountsDetail(); // 获取账号详细信息
@@ -6128,23 +6227,15 @@
             if (!this.formData.tasklist || this.formData.tasklist.length === 0) {
               return null;
             }
-            
-            // 如果当前视图是"全部"，返回所有任务中编号最大的任务
+            const providerTasks = this.formData.tasklist.filter(task => this.taskMatchesProvider(task));
+            if (!providerTasks.length) return null;
             if (!this.tasklist || !this.tasklist.selectedType || this.tasklist.selectedType === 'all') {
-              return this.formData.tasklist[this.formData.tasklist.length - 1];
+              return providerTasks[providerTasks.length - 1];
             }
-            
-            // 根据当前筛选条件过滤任务
-            const filteredTasks = this.formData.tasklist.filter(task => {
-              return this.tasklistFilterByType(task);
-            });
-            
-            // 如果没有匹配的任务，返回所有任务中编号最大的任务
+            const filteredTasks = providerTasks.filter(task => this.tasklistFilterByType(task));
             if (filteredTasks.length === 0) {
-              return this.formData.tasklist[this.formData.tasklist.length - 1];
+              return providerTasks[providerTasks.length - 1];
             }
-            
-            // 返回过滤后任务中编号最大的任务（最后一个）
             return filteredTasks[filteredTasks.length - 1];
           } catch (e) {
             // 出错时返回所有任务中编号最大的任务
@@ -9781,21 +9872,15 @@
             this.formData.tasklist = [];
           let newTask = { ...this.newTask };
 
-          // 如果有上一个任务，继承保存路径和命名规则
+          newTask.provider = this.activeTaskProvider || "quark";
           if (this.formData.tasklist.length > 0) {
-            // 使用新的筛选逻辑：根据当前视图筛选条件获取对应类型中编号最大的任务
             const lastTask = this.getLastTaskByCurrentFilter();
             if (lastTask) {
               newTask.savepath = lastTask.savepath || "";
-              newTask.pattern = lastTask.pattern || "";
-              
-              // 继承命名规则选择模式
-              newTask.use_sequence_naming = lastTask.use_sequence_naming || false;
-              newTask.use_episode_naming = lastTask.use_episode_naming || false;
-              newTask.sequence_naming = lastTask.sequence_naming || "";
-              newTask.episode_naming = lastTask.episode_naming || "";
-              newTask.replace = lastTask.replace || "";
             }
+            this.applyDefaultTaskNaming(newTask, lastTask);
+          } else {
+            this.applyDefaultTaskNaming(newTask, null);
           }
 
           // 根据当前视图筛选条件设置新任务的内容类型
@@ -11553,6 +11638,7 @@
         async runScriptNow(task_index = null) {
           body = {};
           if (task_index != null) {
+            if (!this.cloudOperationReady(this.formData.tasklist[task_index])) return;
             task = { ...this.formData.tasklist[task_index] };
             delete task.runweek;
             delete task.enddate;
@@ -11758,7 +11844,20 @@
               // 接收到数据后，过滤无效链接
               if (sessionId !== this.smart_param.searchSessionId) return; // 旧会话结果忽略
               if (response.data.success && response.data.data && response.data.data.length > 0) {
-                // 使用新增的方法验证链接有效性
+                const provider = this.activeTaskProvider || 'quark';
+                const matched = response.data.data.filter(item => this.shareMatchesProvider(item && item.shareurl, provider));
+                if (!matched.length) {
+                  this.smart_param.taskSuggestions = {
+                    success: true,
+                    data: [],
+                    message: provider === '115' ? '未搜索到 115 分享链接' : '未搜索到夸克分享链接'
+                  };
+                  this.smart_param.showSuggestions = true;
+                  this.smart_param.isSearching = false;
+                  this.smart_param.validating = false;
+                  return;
+                }
+                response.data.data = matched;
                 this.validateSearchResults(response.data, sessionId);
               } else {
                 this.smart_param.taskSuggestions = response.data;
@@ -12304,6 +12403,8 @@
           });
         },
         showSavepathSelect(index) {
+          const task = index === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[index];
+          if (!this.cloudOperationReady(task)) return;
           this.fileSelect.selectShare = false;
           this.fileSelect.selectDir = true;
           this.fileSelect.previewRegex = false;
@@ -12503,7 +12604,16 @@
             }
           });
         },
+        cloudOperationReady(task) {
+          if (task && task.provider === '115') {
+            this.showToast('115 的分享转存和目录浏览还没接入，当前会区分任务、搜索和 TMDB 绑定');
+            return false;
+          }
+          return true;
+        },
         showShareSelect(index, shareurl = null) {
+          const task = index === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[index];
+          if (!this.cloudOperationReady(task)) return;
           this.fileSelect.selectShare = true;
           this.fileSelect.fileList = [];
           this.fileSelect.paths = [];
@@ -12850,6 +12960,232 @@
             shareurl = `${shareurl}#/list/share/${path.fid}-${path.name}`
           }
           return shareurl;
+        },
+        taskMatchesProvider(task) {
+          const provider = task && task.provider === '115' ? '115' : 'quark';
+          return provider === (this.activeTaskProvider || 'quark');
+        },
+        setActiveTaskProvider(provider) {
+          this.activeTaskProvider = provider === '115' ? '115' : 'quark';
+          this.taskDirSelected = '';
+        },
+        shareMatchesProvider(url, provider) {
+          const text = String(url || '').toLowerCase();
+          const is115 = text.includes('115.com') || text.includes('115cdn.com') || text.includes('anxia.com');
+          return provider === '115' ? is115 : !is115;
+        },
+        taskGoogleSearchUrl(task) {
+          const name = this.cleanTaskNameForSearch(task && task.taskname);
+          const provider = (task && task.provider) || this.activeTaskProvider || 'quark';
+          const quoted = provider === '115' ? '"115.com"' : '"pan.quark.cn/s"';
+          return `https://www.google.com/search?q=${encodeURIComponent(quoted + ' ' + name)}`;
+        },
+        applyDefaultTaskNaming(task, lastTask) {
+          if (!task) return;
+          if (lastTask && (lastTask.use_sequence_naming || lastTask.use_episode_naming || lastTask.use_tmdb_naming)) {
+            task.use_sequence_naming = !!lastTask.use_sequence_naming;
+            task.use_episode_naming = !!lastTask.use_episode_naming;
+            task.use_tmdb_naming = !!lastTask.use_tmdb_naming && !lastTask.use_sequence_naming && !lastTask.use_episode_naming;
+            task.sequence_naming = lastTask.sequence_naming || '';
+            task.episode_naming = lastTask.episode_naming || '';
+            task.pattern = lastTask.pattern || '';
+            task.replace = lastTask.replace || '';
+            if (task.use_tmdb_naming) {
+              task.pattern = '';
+              task.replace = '';
+            }
+            return;
+          }
+          task.use_sequence_naming = false;
+          task.use_episode_naming = false;
+          task.use_tmdb_naming = true;
+          task.sequence_naming = '';
+          task.episode_naming = '';
+          task.pattern = '';
+          task.replace = '';
+        },
+        pan115QrAppList() {
+          if (this.pan115Qr.apps && this.pan115Qr.apps.length) return this.pan115Qr.apps;
+          return [
+            { value: 'wechatmini', label: '微信小程序', rec: true },
+            { value: 'alipaymini', label: '支付宝小程序', rec: true },
+            { value: 'tv', label: '电视端 TV', rec: true },
+            { value: 'qandroid', label: '安卓 Q 版', rec: false },
+            { value: 'android', label: '安卓 App', rec: false },
+            { value: 'ios', label: 'iOS App', rec: false },
+            { value: 'web', label: '网页端 Web', rec: false }
+          ];
+        },
+        load115QrApps() {
+          axios.get('/pan115/qrcode/apps').then(response => {
+            if (response.data && response.data.success && response.data.apps) {
+              this.pan115Qr.apps = response.data.apps;
+              if (response.data.default) this.pan115Qr.app = response.data.default;
+            }
+          }).catch(() => {});
+        },
+        stop115QrLogin() {
+          if (this.pan115Qr.timer) {
+            clearInterval(this.pan115Qr.timer);
+            this.pan115Qr.timer = null;
+          }
+        },
+        start115QrLogin() {
+          this.stop115QrLogin();
+          this.pan115Qr.loading = true;
+          this.pan115Qr.visible = true;
+          this.pan115Qr.error = false;
+          this.pan115Qr.attempts = 0;
+          this.pan115Qr.status = '正在获取二维码…';
+          axios.get('/pan115/qrcode/token').then(response => {
+            if (!response.data || !response.data.success) {
+              throw new Error((response.data && response.data.message) || '获取二维码失败');
+            }
+            this.pan115Qr.uid = response.data.uid;
+            this.pan115Qr.time = response.data.time;
+            this.pan115Qr.sign = response.data.sign;
+            this.pan115Qr.loading = false;
+            this.pan115Qr.status = '请使用所选客户端扫码，默认微信小程序';
+            this.pan115Qr.timer = setInterval(() => this.poll115QrLogin(), 2000);
+          }).catch(error => {
+            this.pan115Qr.loading = false;
+            this.pan115Qr.error = true;
+            this.pan115Qr.status = '获取二维码失败：' + (error.message || '请稍后重试');
+          });
+        },
+        poll115QrLogin() {
+          this.pan115Qr.attempts += 1;
+          if (this.pan115Qr.attempts > 90) {
+            this.stop115QrLogin();
+            this.pan115Qr.error = true;
+            this.pan115Qr.status = '二维码已超时，请重新获取';
+            return;
+          }
+          axios.get('/pan115/qrcode/status', {
+            params: { uid: this.pan115Qr.uid, time: this.pan115Qr.time, sign: this.pan115Qr.sign }
+          }).then(response => {
+            const code = Number(response.data && response.data.status);
+            if (!response.data || !response.data.success) {
+              throw new Error((response.data && response.data.message) || '轮询失败');
+            }
+            if (code === 0) this.pan115Qr.status = '等待扫码…';
+            else if (code === 1) this.pan115Qr.status = '已扫码，请在手机上确认…';
+            else if (code === 2) {
+              this.stop115QrLogin();
+              this.finish115QrLogin();
+            } else if (code === -1) {
+              this.stop115QrLogin();
+              this.pan115Qr.error = true;
+              this.pan115Qr.status = '二维码已过期，请重新获取';
+            } else if (code === -2) {
+              this.stop115QrLogin();
+              this.pan115Qr.error = true;
+              this.pan115Qr.status = '已取消扫码';
+            }
+          }).catch(error => {
+            this.stop115QrLogin();
+            this.pan115Qr.error = true;
+            this.pan115Qr.status = '轮询失败：' + (error.message || '请稍后重试');
+          });
+        },
+        finish115QrLogin() {
+          this.pan115Qr.status = '扫码成功，正在保存 Cookie…';
+          axios.post('/pan115/qrcode/result', { uid: this.pan115Qr.uid, app: this.pan115Qr.app }).then(response => {
+            if (!response.data || !response.data.success) {
+              throw new Error((response.data && response.data.message) || '保存失败');
+            }
+            this.$set(this.formData, 'cookie_115', response.data.cookie || '');
+            this.$set(this.formData, 'cookie_115_app', response.data.app || this.pan115Qr.app);
+            this.pan115Qr.error = false;
+            this.pan115Qr.status = '已保存 115 Cookie';
+            if (typeof this.showToast === 'function') this.showToast('115 扫码登录成功');
+          }).catch(error => {
+            this.pan115Qr.error = true;
+            this.pan115Qr.status = '保存失败：' + (error.message || '请重试或手动粘贴 Cookie');
+          });
+        },
+        tmdbBindTarget() {
+          if (this.tmdbBind.target === 'create') return this.createTask.taskData;
+          if (this.tmdbBind.index !== null && this.formData.tasklist && this.formData.tasklist[this.tmdbBind.index]) {
+            return this.formData.tasklist[this.tmdbBind.index];
+          }
+          return null;
+        },
+        openTmdbBind(index, task) {
+          const source = task || {};
+          this.tmdbBind.index = index;
+          this.tmdbBind.target = index === -1 ? 'create' : 'list';
+          this.tmdbBind.keyword = source.taskname || '';
+          const contentType = source.content_type || ((source.calendar_info || {}).extracted || {}).content_type || '';
+          this.tmdbBind.mediaType = contentType === 'movie' ? 'movie' : 'tv';
+          const yearMatch = String(source.taskname || '').match(/(19|20)\d{2}/);
+          this.tmdbBind.year = yearMatch ? yearMatch[0] : '';
+          this.tmdbBind.results = [];
+          this.tmdbBind.hint = '';
+          $('#tmdbBindModal').modal('show');
+          if (this.tmdbBind.keyword) this.searchTmdbBind();
+        },
+        searchTmdbBind() {
+          const query = String(this.tmdbBind.keyword || '').trim();
+          if (!query) {
+            this.tmdbBind.hint = '请先输入片名';
+            return;
+          }
+          this.tmdbBind.loading = true;
+          this.tmdbBind.hint = '正在搜索 TMDB…';
+          axios.get('/tmdb/search', {
+            params: { q: query, media_type: this.tmdbBind.mediaType, year: this.tmdbBind.year }
+          }).then(response => {
+            if (!response.data || !response.data.success) {
+              this.tmdbBind.results = [];
+              this.tmdbBind.hint = (response.data && response.data.message) || '搜索失败';
+              return;
+            }
+            this.tmdbBind.results = response.data.items || [];
+            this.tmdbBind.hint = this.tmdbBind.results.length ? `找到 ${this.tmdbBind.results.length} 条，选择后绑定` : '没有匹配结果，换个关键词或年份再试';
+          }).catch(() => {
+            this.tmdbBind.hint = '搜索失败';
+          }).finally(() => {
+            this.tmdbBind.loading = false;
+          });
+        },
+        selectTmdbBind(item) {
+          if (!item) return;
+          this.tmdbBind.hint = '正在读取详情…';
+          axios.get('/tmdb/detail', { params: { tmdb_id: item.id, media_type: item.media_type } }).then(response => {
+            if (!response.data || !response.data.success) {
+              this.tmdbBind.hint = (response.data && response.data.message) || '读取详情失败';
+              return;
+            }
+            const task = this.tmdbBindTarget();
+            if (!task) return;
+            const binding = response.data.binding || {};
+            this.applyTmdbBinding(task, binding);
+            $('#tmdbBindModal').modal('hide');
+            if (typeof this.showToast === 'function') this.showToast('已绑定 ' + (binding.tmdb_title || item.title || ''));
+          }).catch(() => {
+            this.tmdbBind.hint = '读取详情失败';
+          });
+        },
+        applyTmdbBinding(task, binding) {
+          const title = binding.tmdb_title || '';
+          const year = binding.tmdb_year || '';
+          const folder = year ? `${title} (${year})` : title;
+          task.tmdb_id = binding.tmdb_id;
+          task.tmdb_media_type = binding.tmdb_media_type || 'tv';
+          task.tmdb_title = title;
+          task.tmdb_original_title = binding.tmdb_original_title || '';
+          task.tmdb_year = year;
+          task.tmdb_aliases = binding.tmdb_aliases || [];
+          task.tmdb_episode_counts = binding.tmdb_episode_counts || {};
+          task.content_type = task.tmdb_media_type === 'movie' ? 'movie' : (task.content_type && task.content_type !== 'movie' ? task.content_type : 'tv');
+          if (!task.taskname) task.taskname = title;
+          task.provider = task.provider || this.activeTaskProvider || 'quark';
+          const preset = (this.savePathPresetOptions || []).find(item => item.keyword === this.activeSavePathPresetKeyword(task)) || (this.savePathPresetOptions || [])[0];
+          const base = preset && preset.savepath ? String(preset.savepath).replace(/\/+$/, '') : '';
+          task.savepath = (base ? base + '/' : '/') + folder;
+          if (preset && preset.keyword) this.rememberSavePathPreset(task, preset.keyword);
+          this.setNamingMode(task, 'tmdb');
         },
         namingModeOf(task) {
           if (!task) return 'regex';
@@ -17220,26 +17556,16 @@
             
             // 重置任务数据为默认值，使用 newTask 的完整结构
             this.createTask.taskData = { ...this.newTask };
-            // 应用系统配置的执行周期默认选项
             this.createTask.taskData.execution_mode = this.formData.execution_mode || 'manual';
-            
-            // 如果有上一个任务，继承保存路径和命名规则
+            this.createTask.taskData.provider = this.activeTaskProvider || "quark";
             let lastTask = null;
             if (this.formData.tasklist && this.formData.tasklist.length > 0) {
-              // 使用新的筛选逻辑：根据当前视图筛选条件获取对应类型中编号最大的任务
               lastTask = this.getLastTaskByCurrentFilter();
               if (lastTask) {
                 this.createTask.taskData.savepath = lastTask.savepath || "";
-                this.createTask.taskData.pattern = lastTask.pattern || "";
-                this.createTask.taskData.replace = lastTask.replace || "";
-                
-                // 继承命名规则选择模式
-                this.createTask.taskData.use_sequence_naming = lastTask.use_sequence_naming || false;
-                this.createTask.taskData.use_episode_naming = lastTask.use_episode_naming || false;
-                this.createTask.taskData.sequence_naming = lastTask.sequence_naming || "";
-                this.createTask.taskData.episode_naming = lastTask.episode_naming || "";
               }
             }
+            this.applyDefaultTaskNaming(this.createTask.taskData, lastTask);
 
             // 根据当前视图筛选条件设置新任务的内容类型（与 addTask 保持一致）
             if (this.tasklist && this.tasklist.selectedType && this.tasklist.selectedType !== 'all') {

@@ -140,7 +140,125 @@ def _chinese_movie_title(service: TMDBService, movie_id: int, fallback: str) -> 
     return fallback
 
 
+def meta_from_task_binding(task: Optional[dict]) -> Optional[dict]:
+    if not isinstance(task, dict):
+        return None
+    try:
+        tmdb_id = int(task.get("tmdb_id") or 0)
+    except (TypeError, ValueError):
+        tmdb_id = 0
+    title = sanitize_media_name(task.get("tmdb_title") or "")
+    if tmdb_id <= 0 or not title:
+        return None
+    media_type = "movie" if str(task.get("tmdb_media_type") or "") == "movie" else "tv"
+    counts = task.get("tmdb_episode_counts") if isinstance(task.get("tmdb_episode_counts"), dict) else {}
+    return {
+        "title": title,
+        "year": str(task.get("tmdb_year") or "").strip(),
+        "media_type": media_type,
+        "tmdb_id": tmdb_id,
+        "episode_counts": counts,
+    }
+
+
+def _poster_url(path: str) -> str:
+    text = str(path or "").strip()
+    if not text:
+        return ""
+    if text.startswith("http"):
+        return text
+    return "https://image.tmdb.org/t/p/w185" + text
+
+
+def _result_item(item: dict, media_type: str) -> dict:
+    date = str(item.get("first_air_date") or item.get("release_date") or "")
+    year = date[:4] if len(date) >= 4 else ""
+    return {
+        "id": item.get("id"),
+        "media_type": media_type,
+        "title": item.get("name") or item.get("title") or "",
+        "original_title": item.get("original_name") or item.get("original_title") or "",
+        "year": year,
+        "overview": item.get("overview") or "",
+        "poster_url": _poster_url(item.get("poster_path") or ""),
+        "vote_average": item.get("vote_average") or 0,
+    }
+
+
+def search_tmdb_candidates(config: Optional[dict], query: str, media_type: str = "", year: str = "") -> Tuple[list, str]:
+    reason = unavailable_reason(config)
+    if reason:
+        return [], reason
+    service = build_tmdb_service(config)
+    if not service:
+        return [], "未配置 TMDB API 密钥"
+    text = str(query or "").strip()
+    if not text:
+        return [], "请输入片名"
+    kinds = ["movie", "tv"] if media_type not in ("movie", "tv") else [media_type]
+    items = []
+    for kind in kinds:
+        results = service.search_movie_all(text, year or None) if kind == "movie" else service.search_tv_show_all(text, year or None)
+        for result in (results or [])[:8]:
+            if isinstance(result, dict):
+                items.append(_result_item(result, kind))
+    return items, ""
+
+
+def get_tmdb_binding(config: Optional[dict], tmdb_id: int, media_type: str) -> Tuple[Optional[dict], str]:
+    reason = unavailable_reason(config)
+    if reason:
+        return None, reason
+    service = build_tmdb_service(config)
+    if not service or tmdb_id <= 0:
+        return None, "未配置 TMDB API 密钥"
+    kind = "movie" if media_type == "movie" else "tv"
+    if kind == "tv":
+        details = service.get_tv_show_details(tmdb_id) or {}
+        title = service.get_chinese_title_with_fallback(tmdb_id, details.get("name") or "")
+        original = details.get("original_name") or ""
+        year = _year_from_item(details)
+        counts = {}
+        for season in details.get("seasons") or []:
+            if isinstance(season, dict) and season.get("season_number") is not None:
+                counts[str(int(season.get("season_number")))] = int(season.get("episode_count") or 0)
+        alias_payload = service.get_tv_show_alternative_titles(tmdb_id) or {}
+        alias_items = alias_payload.get("results") if isinstance(alias_payload, dict) else []
+    else:
+        details = service.get_movie_details(tmdb_id) or {}
+        title = _chinese_movie_title(service, tmdb_id, details.get("title") or "")
+        original = details.get("original_title") or ""
+        year = _year_from_item(details)
+        counts = {}
+        alias_payload = service.get_movie_alternative_titles(tmdb_id) or {}
+        alias_items = alias_payload.get("titles") if isinstance(alias_payload, dict) else []
+    aliases = []
+    for item in alias_items or []:
+        alias = str((item or {}).get("title") or "").strip()
+        if alias and alias not in aliases and alias != title:
+            aliases.append(alias)
+        if len(aliases) >= 8:
+            break
+    title = sanitize_media_name(title)
+    if not title:
+        return None, "未读取到 TMDB 标题"
+    return {
+        "tmdb_id": tmdb_id,
+        "tmdb_media_type": kind,
+        "tmdb_title": title,
+        "tmdb_original_title": original,
+        "tmdb_year": year,
+        "tmdb_aliases": aliases,
+        "tmdb_episode_counts": counts,
+        "poster_url": _poster_url(details.get("poster_path") or ""),
+        "overview": details.get("overview") or "",
+    }, ""
+
+
 def resolve_tmdb_naming_meta(task: Optional[dict], config: Optional[dict]) -> Tuple[Optional[dict], str]:
+    bound = meta_from_task_binding(task)
+    if bound:
+        return bound, ""
     reason = unavailable_reason(config)
     if reason:
         return None, reason
