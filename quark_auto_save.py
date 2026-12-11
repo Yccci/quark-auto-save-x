@@ -6257,6 +6257,43 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
         add_notify(f"❗《{task.get('taskname')}》跨盘补源失败: {exc}\n")
 
 
+_TASK_PLUGINS = None
+
+
+def _load_task_plugins():
+    """同一次运行里插件只载入一次。"""
+    global _TASK_PLUGINS
+    if _TASK_PLUGINS is not None:
+        return _TASK_PLUGINS
+    print("🧩 载入插件")
+    plugins_config = CONFIG_DATA.get("plugins", {}) if isinstance(CONFIG_DATA, dict) else {}
+    plugins, plugins_config, defaults = Config.load_plugins(plugins_config)
+    if isinstance(CONFIG_DATA, dict):
+        CONFIG_DATA["plugins"] = plugins_config
+    _TASK_PLUGINS = (plugins, defaults)
+    return _TASK_PLUGINS
+
+
+def _invoke_115_plugins(task, account):
+    """115 转存新增文件后，按这个任务的插件配置触发一次。"""
+    try:
+        try:
+            from app.sdk.cross_fill import run_plugins_on_task
+        except ImportError:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from app.sdk.cross_fill import run_plugins_on_task
+        plugins, defaults = _load_task_plugins()
+        active = [name for name, plugin in plugins.items() if getattr(plugin, "is_active", False)]
+        if not active:
+            print("没有启用的插件")
+            return
+        print()
+        print("🧩 调用插件")
+        run_plugins_on_task(task, plugins, account, defaults)
+    except Exception as exc:
+        print(f"❌ 调用插件失败: {exc}")
+
+
 def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=None):
     try:
         from app.sdk.pan115_share import (
@@ -6406,6 +6443,8 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
                 message = "文件已在网盘中，没有新文件"
             print(message)
             add_notify(f"《{task.get('taskname')}》{message}\n")
+            if received:
+                _invoke_115_plugins(task, quark_account)
             fill_from_quark()
         except Exception as exc:
             print(f"❌ 115 转存失败: {exc}")
@@ -6421,10 +6460,7 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
         _run_115_save_tasks(pan_tasks, ignore_execution_rules, account)
     if not tasklist:
         return
-    print(f"🧩 载入插件")
-    plugins, CONFIG_DATA["plugins"], task_plugins_config = Config.load_plugins(
-        CONFIG_DATA.get("plugins", {})
-    )
+    plugins, task_plugins_config = _load_task_plugins()
     print(f"转存账号: {account.nickname}")
     # 获取全部保存目录fid
     account.update_savepath_fid(tasklist)

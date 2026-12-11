@@ -500,23 +500,31 @@ def _merge_plugin_defaults(task, defaults):
     return task
 
 
+def run_plugins_on_task(task, plugins, account=None, defaults=None, tree=None, rename_logs=None):
+    """调用已启用的插件。某个插件失败不影响后面的，并就地更新这个任务。"""
+    if not isinstance(task, dict):
+        return task
+    task = _merge_plugin_defaults(task, defaults)
+    logs = [] if rename_logs is None else rename_logs
+    for name, plugin in (plugins or {}).items():
+        if not getattr(plugin, "is_active", False):
+            continue
+        try:
+            updated = plugin.run(task, account=account, tree=tree, rename_logs=logs)
+        except Exception as exc:
+            logging.warning("触发插件 %s 失败: %s", name, exc)
+            continue
+        if isinstance(updated, dict) and updated is not task:
+            task["addition"] = updated.get("addition", task.get("addition"))
+    return task
+
+
 def run_transfer_plugins(job, tasks, plugins, account=None, defaults=None):
     """传输完成后调用该任务已启用的插件。某个插件失败不影响后面的。"""
     found = match_transfer_task(job, tasks)
     if not found:
         return None
-    task = _merge_plugin_defaults(copy.deepcopy(found), defaults)
-    for name, plugin in (plugins or {}).items():
-        if not getattr(plugin, "is_active", False):
-            continue
-        try:
-            updated = plugin.run(task, account=account, tree=None, rename_logs=[])
-        except Exception as exc:
-            logging.warning("传输完成触发插件 %s 失败: %s", name, exc)
-            continue
-        if isinstance(updated, dict):
-            task = updated
-    return task
+    return run_plugins_on_task(copy.deepcopy(found), plugins, account, defaults)
 
 
 def _merge_cookie(base, extra):

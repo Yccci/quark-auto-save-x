@@ -17,6 +17,7 @@ from app.sdk.cross_fill import (
     match_transfer_task,
     new_job,
     run_batch,
+    run_plugins_on_task,
     run_transfer_plugins,
     run_queued_job,
     space_report,
@@ -98,6 +99,20 @@ class CrossFillTests(unittest.TestCase):
         self.assertFalse(updated["addition"]["emby"]["try_match"])
         self.assertIsNone(run_transfer_plugins(new_job("没有", "a.mkv", 1, "fid", "cid", "/x"), tasks, {"emby": active}))
         self.assertEqual(match_transfer_task(job, tasks)["savepath"], "/剧")
+
+    def test_plugins_update_the_same_task(self):
+        class Plugin:
+            is_active = True
+
+            def run(self, task, **kwargs):
+                task["addition"]["emby"]["media_id"] = "7"
+                return {"addition": task["addition"], "taskname": task["taskname"]}
+
+        task = {"taskname": "剧", "addition": {"emby": {"try_match": False}}}
+        updated = run_plugins_on_task(task, {"emby": Plugin()}, defaults={"emby": {"try_match": True, "media_id": ""}})
+        self.assertIs(updated, task)
+        self.assertEqual(task["addition"]["emby"]["media_id"], "7")
+        self.assertFalse(task["addition"]["emby"]["try_match"])
 
     def test_transfer_controls_clear_stop_start_and_delete(self):
         with tempfile.TemporaryDirectory() as directory:
