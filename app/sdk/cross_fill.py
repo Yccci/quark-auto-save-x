@@ -340,9 +340,12 @@ class JobStore:
         return self._mutate(editor)
 
     def clear_finished(self):
+        """清掉已经结束的任务。排队、下载中、上传中的留下。"""
+        active = {"queued", "downloading", "uploading"}
+
         def editor(data):
             before = len(data["jobs"])
-            data["jobs"] = [item for item in data["jobs"] if item.get("status") != "done"]
+            data["jobs"] = [item for item in data["jobs"] if item.get("status") in active]
             if data.get("active_id") and not any(item.get("id") == data.get("active_id") for item in data["jobs"]):
                 data["active_id"] = ""
             return before - len(data["jobs"])
@@ -522,6 +525,52 @@ def _write_range(url, headers, start, end, dest, http):
         handle.write(data)
 
 
+def format_speed(bytes_per_second):
+    """把每秒字节数写成网速，例如 1.2 MB/s。"""
+    rate = float(bytes_per_second or 0)
+    if rate <= 0:
+        return ""
+    units = ("B/s", "KB/s", "MB/s", "GB/s")
+    index = 0
+    while index < len(units) - 1 and rate >= 1024:
+        rate /= 1024
+        index += 1
+    if index == 0:
+        return f"{int(rate)} {units[index]}"
+    while index < len(units) - 1 and rate >= 999.95:
+        rate /= 1024
+        index += 1
+    return f"{rate:.1f} {units[index]}"
+
+
+class _SpeedMeter:
+    """按相邻两次进度的字节差计算当前网速。"""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.at = time.monotonic()
+        self.done = 0
+        self.text = ""
+
+    def note(self, done):
+        now = time.monotonic()
+        current = max(0, int(done or 0))
+        elapsed = now - self.at
+        delta = current - self.done
+        if elapsed < 0.2 and delta < 256 * 1024:
+            return self.text
+        if elapsed <= 0 or delta < 0:
+            self.at = now
+            self.done = current
+            return self.text
+        self.text = format_speed(delta / elapsed)
+        self.at = now
+        self.done = current
+        return self.text
+
+
 def download_to_file(url, cookie, dest, size=0, parallel=1, progress=None, cancel_check=None, http=None):
     sender = http or requests
     headers = _download_headers(cookie)
@@ -659,8 +708,15 @@ def execute_job(job, account, cookie_115, settings, store, download=None, upload
             return True
         return bool(current.get("cancel"))
 
-    def report(status, message, progress):
-        return store.update(job_id, status=status, message=message, progress=int(progress or 0), local_path="")
+    def report(status, message, progress, speed_text=""):
+        return store.update(
+            job_id,
+            status=status,
+            message=message,
+            progress=int(progress or 0),
+            speed_text=speed_text or "",
+            local_path="",
+        )
 
     try:
         os.makedirs(settings["tmp_path"], exist_ok=True)
@@ -684,10 +740,11 @@ def execute_job(job, account, cookie_115, settings, store, download=None, upload
 
     try:
         report("downloading", "正在从夸克下载", 0)
+        speed = _SpeedMeter()
 
         def on_download(done, total):
             if total:
-                report("downloading", "正在从夸克下载", min(99, int(done * 100 / total)))
+                report("downloading", "正在从夸克下载", min(99, int(done * 100 / total)), speed.note(done))
 
         if download is None:
             target = quark_download_target(account, job.get("quark_fid"))
@@ -707,10 +764,11 @@ def execute_job(job, account, cookie_115, settings, store, download=None, upload
             return store.get(job_id)
         info = info if isinstance(info, dict) else {}
         report("uploading", "正在上传到 115", 0)
+        speed.reset()
 
         def on_upload(done, total):
             if total:
-                report("uploading", "正在上传到 115", min(99, int(done * 100 / total)))
+                report("uploading", "正在上传到 115", min(99, int(done * 100 / total)), speed.note(done))
 
         if upload is None:
             result = upload_file(

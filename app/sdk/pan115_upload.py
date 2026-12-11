@@ -296,6 +296,8 @@ def upload_file(cookie, path, filename, target_dir_id, sha1="", size=-1, progres
             payload = handle.read(total)
             if len(payload) != total:
                 raise UploadFailed("读取上传数据不完整")
+            if progress_cb:
+                progress_cb(0, total)
             response = _oss_request(
                 token, "PUT", _oss_url(bucket, key), data=payload,
                 headers=_callback_headers(callback), http=http,
@@ -319,6 +321,8 @@ def upload_file(cookie, path, filename, target_dir_id, sha1="", size=-1, progres
             parts = []
             number = 1
             sent = 0
+            if progress_cb:
+                progress_cb(0, total)
             while True:
                 if cancelled():
                     raise UploadFailed("上传已取消")

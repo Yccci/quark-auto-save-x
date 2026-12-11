@@ -8,7 +8,9 @@ from app.sdk.cross_fill import (
     JobStore,
     cross_fill_settings,
     delete_empty_transit_folder,
+    _SpeedMeter,
     execute_job,
+    format_speed,
     limit_cross_fill_files,
     materialize_share_file,
     new_job,
@@ -58,17 +60,27 @@ class CrossFillTests(unittest.TestCase):
             store.upsert(failed)
             store.update(done["id"], status="done", message="完成", progress=100)
             store.update(failed["id"], status="failed", message="失败", progress=0)
-            self.assertEqual(store.clear_finished(), 1)
+            self.assertEqual(store.clear_finished(), 2)
             self.assertIsNone(store.get(done["id"]))
+            self.assertIsNone(store.get(failed["id"]))
             self.assertEqual(store.stop_all(), 1)
             self.assertEqual(store.get(queued["id"])["status"], "cancelled")
-            self.assertEqual(store.start_all(), 2)
+            self.assertEqual(store.start_all(), 1)
             self.assertEqual(store.get(queued["id"])["status"], "queued")
-            self.assertEqual(store.get(failed["id"])["status"], "queued")
-            self.assertIsNotNone(store.delete_job(failed["id"]))
-            self.assertIsNone(store.get(failed["id"]))
-            self.assertEqual(store.clear_all(), 1)
+            self.assertIsNotNone(store.delete_job(queued["id"]))
+            self.assertIsNone(store.get(queued["id"]))
+            self.assertEqual(store.clear_all(), 0)
             self.assertEqual(store.list_jobs(), [])
+
+    def test_speed_text_uses_recent_bytes(self):
+        self.assertEqual(format_speed(0), "")
+        self.assertEqual(format_speed(512), "512 B/s")
+        self.assertEqual(format_speed(1536), "1.5 KB/s")
+        self.assertEqual(format_speed(1.5 * 1024 * 1024), "1.5 MB/s")
+        clock = iter((100.0, 102.0))
+        with patch("app.sdk.cross_fill.time.monotonic", side_effect=lambda: next(clock)):
+            meter = _SpeedMeter()
+            self.assertEqual(meter.note(2 * 1024 * 1024), "1.0 MB/s")
 
     def test_only_limited_files_are_kept(self):
         chosen = [{"file_name": str(index)} for index in range(4)]

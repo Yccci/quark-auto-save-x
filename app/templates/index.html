@@ -2202,7 +2202,7 @@
                     <td data-label="任务">{{ job.taskname }}</td>
                     <td data-label="文件">{{ job.file_name }}</td>
                     <td data-label="状态">{{ job.status_text }}</td>
-                    <td data-label="进度">{{ job.progress || 0 }}%</td>
+                    <td data-label="进度">{{ job.progress || 0 }}%<template v-if="job.speed_text && (job.status === 'downloading' || job.status === 'uploading')"> · {{ job.speed_text }}</template></td>
                     <td data-label="说明">{{ job.message }}</td>
                     <td class="transfer-actions-cell">
                       <div class="transfer-actions">
