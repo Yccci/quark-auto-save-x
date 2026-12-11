@@ -1897,6 +1897,7 @@
                       <input type="checkbox" v-model="fileManager.include_folders">&nbsp;含文件夹
                     </div>
                   </div>
+                  <button v-if="fileManager.use_tmdb_naming" type="button" class="btn btn-outline-secondary file-manager-tmdb-bind" @click="openFileManagerTmdbBind" :title="fileManager.tmdb_id ? ('已绑定 ' + (fileManager.tmdb_title || '')) : '绑定 TMDB 后再预览重命名'">{{ fileManager.tmdb_id ? '已绑定' : '绑定' }}</button>
                   <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="previewAndRename" title="预览并执行重命名">
                     <i class="bi bi-pencil"></i>
                   </button>
@@ -1931,6 +1932,7 @@
                     <span class="input-group-text file-folder-rounded">
                       <input type="checkbox" v-model="fileManager.include_folders">&nbsp;含文件夹
                     </span>
+                    <button v-if="fileManager.use_tmdb_naming" type="button" class="btn btn-outline-secondary file-manager-tmdb-bind" @click="openFileManagerTmdbBind" :title="fileManager.tmdb_id ? ('已绑定 ' + (fileManager.tmdb_title || '')) : '绑定 TMDB 后再预览重命名'">{{ fileManager.tmdb_id ? '已绑定' : '绑定' }}</button>
                     <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="previewAndRename" title="预览并执行重命名">
                       <i class="bi bi-pencil"></i>
                     </button>
@@ -2648,7 +2650,7 @@
                 <button type="button" class="btn btn-primary btn-block" @click="searchTmdbBind" :disabled="tmdbBind.loading">{{ tmdbBind.loading ? '搜索中' : '搜索' }}</button>
               </div>
             </div>
-            <div class="text-muted mb-2" style="font-size: 0.85rem;">{{ tmdbBind.hint || '选择条目后，保存路径会写成当前预设路径加上「片名 (年份)」，命名规则改为 TMDB 自动命名。' }}</div>
+            <div class="text-muted mb-2" style="font-size: 0.85rem;">{{ tmdbBind.hint || (tmdbBind.target === 'filemanager' ? '选择条目后，文件整理会按这个绑定生成文件名。电影为「片名 (年份)」，剧集为「片名 (年份) - S01E02」。' : '选择条目后，保存路径会写成当前预设路径加上「片名 (年份)」，命名规则改为 TMDB 自动命名。') }}</div>
             <div v-if="!tmdbBind.results.length" class="text-muted">暂无结果</div>
             <div v-for="(item, itemIndex) in tmdbBind.results" :key="(item.id || itemIndex) + '-' + item.media_type" class="tmdb-bind-result">
               <img v-if="item.poster_url" :src="item.poster_url" alt="" style="width: 56px; height: 80px; object-fit: cover; border-radius: 6px;">
@@ -2750,7 +2752,14 @@
                 </div>
                 <!-- 文件管理器的命名预览 -->
                 <div v-else-if="fileSelect.index === -1 && document.getElementById('fileSelectModal').getAttribute('data-modal-type') === 'preview-filemanager'">
-                  <div v-if="fileManager.use_sequence_naming">
+                  <div v-if="fileManager.use_tmdb_naming">
+                    <div style="padding-left: 12px; display: flex; align-items: center;">
+                      <span style="font-weight: 600; font-family: inherit; letter-spacing: normal;">TMDB绑定：</span>
+                      <span class="badge badge-info" v-if="fileManager.tmdb_id">{{ fileManager.tmdb_title }}<span v-if="fileManager.tmdb_year"> ({{ fileManager.tmdb_year }})</span></span>
+                      <span class="text-muted" v-else>未绑定，按输入的片名或当前文件夹名匹配</span>
+                    </div>
+                  </div>
+                  <div v-else-if="fileManager.use_sequence_naming">
                     <div style="margin-bottom: 1px; padding-left: 12px; display: flex; align-items: center;">
                       <span style="font-weight: 600; font-family: inherit; letter-spacing: normal;">顺序命名表达式：</span><span class="badge badge-info" v-html="fileManager.pattern"></span>
                     </div>
@@ -3649,6 +3658,11 @@
           use_sequence_naming: false,
           use_episode_naming: false,
           use_tmdb_naming: false,
+          tmdb_id: 0,
+          tmdb_media_type: '',
+          tmdb_title: '',
+          tmdb_year: '',
+          tmdb_episode_counts: {},
           // 正则表达式
           pattern: '',
           replace: '',
@@ -13117,11 +13131,26 @@
           });
         },
         tmdbBindTarget() {
+          if (this.tmdbBind.target === 'filemanager') return this.fileManager;
           if (this.tmdbBind.target === 'create') return this.createTask.taskData;
           if (this.tmdbBind.index !== null && this.formData.tasklist && this.formData.tasklist[this.tmdbBind.index]) {
             return this.formData.tasklist[this.tmdbBind.index];
           }
           return null;
+        },
+        openFileManagerTmdbBind() {
+          const folderName = (((this.fileManager.paths || []).slice(-1)[0] || {}).name) || '';
+          const sourceName = this.fileManager.tmdb_title || this.fileManager.pattern || folderName;
+          this.tmdbBind.index = null;
+          this.tmdbBind.target = 'filemanager';
+          this.tmdbBind.keyword = sourceName;
+          this.tmdbBind.mediaType = this.fileManager.tmdb_media_type === 'movie' ? 'movie' : 'tv';
+          const yearMatch = String(sourceName).match(/(19|20)\d{2}/);
+          this.tmdbBind.year = this.fileManager.tmdb_year || (yearMatch ? yearMatch[0] : '');
+          this.tmdbBind.results = [];
+          this.tmdbBind.hint = '';
+          $('#tmdbBindModal').modal('show');
+          if (this.tmdbBind.keyword) this.searchTmdbBind();
         },
         openTmdbBind(index, task) {
           const source = task || {};
@@ -13190,6 +13219,10 @@
           task.tmdb_year = year;
           task.tmdb_aliases = binding.tmdb_aliases || [];
           task.tmdb_episode_counts = binding.tmdb_episode_counts || {};
+          if (task === this.fileManager) {
+            this.setNamingMode(task, 'tmdb');
+            return;
+          }
           task.content_type = task.tmdb_media_type === 'movie' ? 'movie' : (task.content_type && task.content_type !== 'movie' ? task.content_type : 'tv');
           if (!task.taskname) task.taskname = title;
           if (!task.provider) task.provider = 'quark';
@@ -16328,6 +16361,11 @@
               sequence_start: this.fileManager.sequence_start,
               naming_mode: this.namingModeOf(this.fileManager),
               tmdb_query: this.fileManager.use_tmdb_naming ? (this.fileManager.pattern || ((this.fileManager.paths || []).slice(-1)[0] || {}).name || '') : '',
+              tmdb_id: this.fileManager.use_tmdb_naming ? (this.fileManager.tmdb_id || '') : '',
+              tmdb_media_type: this.fileManager.use_tmdb_naming ? (this.fileManager.tmdb_media_type || '') : '',
+              tmdb_title: this.fileManager.use_tmdb_naming ? (this.fileManager.tmdb_title || '') : '',
+              tmdb_year: this.fileManager.use_tmdb_naming ? (this.fileManager.tmdb_year || '') : '',
+              tmdb_episode_counts: this.fileManager.use_tmdb_naming ? JSON.stringify(this.fileManager.tmdb_episode_counts || {}) : '',
               include_folders: this.fileManager.include_folders,
               filterwords: this.fileManager.filterwords,
               // 添加页面大小参数，获取所有文件

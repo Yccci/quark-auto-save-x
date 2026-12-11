@@ -5023,6 +5023,18 @@ select.task-filter-select,
   margin-left: 8px;
 }
 
+button.btn.file-manager-tmdb-bind {
+  width: auto;
+  min-width: 4.5rem;
+  max-width: none;
+  height: 32px;
+  padding: 0 12px;
+  margin-left: 8px;
+  line-height: 30px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 /* 移动端文件整理页面按钮与前面元素的间距 */
 .file-manager-rule-bar-responsive .batch-rename-btn:first-of-type {
   margin-left: 8px;

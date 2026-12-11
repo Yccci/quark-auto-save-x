@@ -6015,7 +6015,23 @@ def preview_rename():
         if naming_mode == "tmdb":
             from app.sdk.tmdb_naming import build_tmdb_filename, resolve_tmdb_naming_meta
             query = request.args.get("tmdb_query", "") or pattern
-            meta, reason = resolve_tmdb_naming_meta({"taskname": query, "tmdb_query": query, "content_type": request.args.get("content_type", "")}, config_data)
+            counts_raw = request.args.get("tmdb_episode_counts", "")
+            try:
+                episode_counts = json.loads(counts_raw) if counts_raw else {}
+            except (TypeError, ValueError):
+                episode_counts = {}
+            if not isinstance(episode_counts, dict):
+                episode_counts = {}
+            meta, reason = resolve_tmdb_naming_meta({
+                "taskname": query,
+                "tmdb_query": query,
+                "content_type": request.args.get("content_type", "") or request.args.get("tmdb_media_type", ""),
+                "tmdb_id": request.args.get("tmdb_id", ""),
+                "tmdb_media_type": request.args.get("tmdb_media_type", ""),
+                "tmdb_title": request.args.get("tmdb_title", ""),
+                "tmdb_year": request.args.get("tmdb_year", ""),
+                "tmdb_episode_counts": episode_counts,
+            }, config_data)
             for file in filtered_files:
                 if not meta:
                     preview_results.append({
@@ -6035,6 +6051,8 @@ def preview_rename():
                     })
                     continue
                 new_name = apply_subtitle_naming_rule(new_name, config_data.get("task_settings") or {})
+                if new_name == file["file_name"]:
+                    new_name = ""
                 preview_results.append({
                     "original_name": file["file_name"],
                     "new_name": new_name,
