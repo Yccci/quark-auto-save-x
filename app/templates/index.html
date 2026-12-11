@@ -13208,9 +13208,9 @@
           task.content_type = task.tmdb_media_type === 'movie' ? 'movie' : (task.content_type && task.content_type !== 'movie' ? task.content_type : 'tv');
           if (!task.taskname) task.taskname = title;
           if (!task.provider) task.provider = 'quark';
-          const preset = (this.savePathPresetOptions || []).find(item => item.keyword === this.activeSavePathPresetKeyword(task)) || (this.savePathPresetOptions || [])[0];
-          const base = preset && preset.savepath ? String(preset.savepath).replace(/\/+$/, '') : '';
-          task.savepath = (base ? base + '/' : '/') + folder;
+          const preset = this.findSavePathPreset(this.activeSavePathPresetKeyword(task));
+          const built = this.buildSavePathFromPreset(preset, folder);
+          task.savepath = built || (folder ? `/${folder}` : task.savepath);
           if (preset && preset.keyword) this.rememberSavePathPreset(task, preset.keyword);
           this.setNamingMode(task, 'tmdb');
         },
