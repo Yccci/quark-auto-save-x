@@ -950,20 +950,6 @@ select.form-control.task-quality-select {
   background-size: 12px 12px !important;
 }
 
-.task-provider-badge {
-  display: inline-block;
-  margin-left: 8px;
-  padding: 0 6px;
-  height: 20px;
-  line-height: 20px;
-  font-size: 12px;
-  font-weight: 500;
-  border-radius: 4px;
-  background: var(--button-gray-background-color);
-  color: var(--dark-text-color);
-  vertical-align: middle;
-}
-
 .tmdb-bind-result {
   display: flex;
   gap: 12px;
