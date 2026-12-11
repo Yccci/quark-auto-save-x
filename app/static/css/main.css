@@ -1367,6 +1367,30 @@ table.table thead th {
   flex: 0 0 auto;
 }
 
+.transit-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 16px;
+  min-width: 0;
+}
+
+.transit-size {
+  color: var(--light-text-color);
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+.transit-summary .btn {
+  display: inline-flex !important;
+  width: auto !important;
+  height: 28px !important;
+  padding: 0 10px !important;
+  line-height: 1 !important;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
 .table td.transfer-actions-cell,
 .table th.transfer-actions-cell {
   width: 1%;
@@ -9579,6 +9603,12 @@ body .selectable-files tbody tr:hover:not(.selected-file) .file-size-cell:not(:h
     margin-left: 0 !important;
     margin-top: 8px;
     justify-content: flex-start;
+  }
+
+  .transit-summary {
+    margin-left: 0;
+    margin-top: 8px;
+    width: 100%;
   }
 
   .transfer-actions {

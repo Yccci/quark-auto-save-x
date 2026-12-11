@@ -1966,12 +1966,16 @@
             <div style="height: 20px;"></div>
             <div class="d-flex align-items-center flex-wrap mb-2 transfers-toolbar">
               <h2 style="font-size: 1.5rem; margin: 0;">传输任务</h2>
+              <div class="transit-summary" :title="crossFillTransit.message || '夸克 /云下载/跨盘中转 里全部文件的大小'">
+                <span class="transit-size">跨盘中转 {{ crossFillTransit.size_text }}<template v-if="crossFillTransit.file_count"> · {{ crossFillTransit.file_count }} 个文件</template></span>
+                <button type="button" class="btn btn-outline-danger btn-sm" :disabled="crossFillTransit.clearing" @click="clearCrossFillTransit">{{ crossFillTransit.clearing ? '清空中' : '一键清空' }}</button>
+              </div>
               <div class="transfer-actions ml-auto">
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="clearFinishedCrossFillJobs">清空已完成</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="clearAllCrossFillJobs">全部清除</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="stopAllCrossFillJobs">全部停止</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="startAllCrossFillJobs">全部开始</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm" @click="loadCrossFillJobs">刷新</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="refreshCrossFill">刷新</button>
               </div>
             </div>
             <div class="text-muted mb-2" style="font-size: 0.85rem;">这里只显示跨盘补源。115 任务勾选之后，缺的集会从夸克下载再上传到 115。同一时间只传一个文件，结束后临时文件会删除。</div>
@@ -3486,6 +3490,7 @@
         crossFillPaused: false,
         crossFillTimer: null,
         crossFillSpace: { available_text: "—", used_text: "—", message: "" },
+        crossFillTransit: { size_text: "—", file_count: 0, clearing: false, message: "", path: "/云下载/跨盘中转" },
         configModified: false,
         // 标志：当由后端推送或编辑元数据保存触发的程序性更新时，暂时抑制未保存提示
         suppressConfigModifiedOnce: false,
@@ -9339,8 +9344,37 @@
             this.crossFillPaused = !!data.paused;
           }).catch(() => {});
         },
+        loadCrossFillTransit() {
+          axios.get("/api/cross_fill/transit").then(response => {
+            const data = response.data || {};
+            this.crossFillTransit.size_text = data.size_text || "—";
+            this.crossFillTransit.file_count = Number(data.file_count || 0);
+            this.crossFillTransit.message = data.message || "";
+            this.crossFillTransit.path = data.path || "/云下载/跨盘中转";
+          }).catch(() => {});
+        },
+        clearCrossFillTransit() {
+          if (this.crossFillTransit.clearing) return;
+          if (!window.confirm("清空夸克「跨盘中转」里的全部文件？正在传输的文件也会被删掉。")) return;
+          this.crossFillTransit.clearing = true;
+          axios.post("/api/cross_fill/transit/clear").then(response => {
+            const data = response.data || {};
+            this.crossFillTransit.clearing = false;
+            if (!data.success && data.message && typeof this.showToast === "function") this.showToast(data.message);
+            else if (data.success && typeof this.showToast === "function") this.showToast("已清空跨盘中转");
+            this.loadCrossFillTransit();
+          }).catch(() => {
+            this.crossFillTransit.clearing = false;
+            if (typeof this.showToast === "function") this.showToast("清空跨盘中转失败");
+          });
+        },
+        refreshCrossFill() {
+          this.loadCrossFillJobs();
+          this.loadCrossFillTransit();
+        },
         startCrossFillPolling() {
           this.loadCrossFillJobs();
+          this.loadCrossFillTransit();
           if (this.crossFillTimer) return;
           this.crossFillTimer = setInterval(() => {
             if (this.activeTab === "transfers") this.loadCrossFillJobs();

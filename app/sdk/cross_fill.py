@@ -829,10 +829,13 @@ def _delete_quark_source(account, fid):
         return
 
 
+TRANSIT_ROOT = "/云下载/跨盘中转"
+
+
 def transit_folder_path(taskname):
     cleaned = re.sub(r'[\\/:*?"<>|]+', " ", str(taskname or "")).strip()
     cleaned = re.sub(r"\s+", " ", cleaned)[:80].strip() or "未命名"
-    return f"/云下载/跨盘中转/{cleaned}"
+    return f"{TRANSIT_ROOT}/{cleaned}"
 
 
 def delete_empty_transit_folder(account, taskname):
@@ -862,6 +865,119 @@ def delete_empty_transit_folder(account, taskname):
             return True
         time.sleep(1)
     return False
+
+
+def _list_children(account, folder_fid):
+    if not folder_fid or not hasattr(account, "ls_dir"):
+        return []
+    try:
+        listing = account.ls_dir(folder_fid)
+    except Exception:
+        return []
+    return listing if isinstance(listing, list) else []
+
+
+def _item_size(item):
+    try:
+        return max(0, int((item or {}).get("size") or (item or {}).get("file_size") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _sum_transit_tree(account, folder_fid, depth=0):
+    total = 0
+    count = 0
+    if depth >= 8:
+        return total, count
+    for item in _list_children(account, folder_fid):
+        if not isinstance(item, dict):
+            continue
+        if item.get("dir"):
+            child = str(item.get("fid") or "")
+            if not child:
+                continue
+            sub_size, sub_count = _sum_transit_tree(account, child, depth + 1)
+            total += sub_size
+            count += sub_count
+            continue
+        total += _item_size(item)
+        count += 1
+    return total, count
+
+
+def _transit_folder_fid(account):
+    found = account.get_fids([TRANSIT_ROOT]) or []
+    if not found or not isinstance(found[0], dict):
+        return ""
+    return str(found[0].get("fid") or "")
+
+
+def transit_usage(account):
+    """统计夸克「跨盘中转」目录里全部文件的大小。目录不存在时记为 0。"""
+    report = {
+        "path": TRANSIT_ROOT,
+        "size": 0,
+        "file_count": 0,
+        "size_text": format_bytes(0),
+        "message": "",
+    }
+    if account is None or not hasattr(account, "get_fids"):
+        report["size_text"] = "—"
+        report["message"] = "未配置夸克 Cookie"
+        return report
+    try:
+        folder_fid = _transit_folder_fid(account)
+    except Exception as exc:
+        report["size_text"] = "—"
+        report["message"] = str(exc) or "读取跨盘中转失败"
+        return report
+    if not folder_fid:
+        return report
+    size, count = _sum_transit_tree(account, folder_fid)
+    report["size"] = size
+    report["file_count"] = count
+    report["size_text"] = format_bytes(size)
+    return report
+
+
+def clear_transit_folder(account):
+    """删除跨盘中转目录下的全部内容，保留「跨盘中转」这一层。"""
+    if account is None or not hasattr(account, "get_fids") or not hasattr(account, "delete"):
+        report = transit_usage(None)
+        return report
+    try:
+        folder_fid = _transit_folder_fid(account)
+    except Exception as exc:
+        report = transit_usage(None)
+        report["message"] = str(exc) or "读取跨盘中转失败"
+        report["removed"] = 0
+        return report
+    removed = 0
+    if folder_fid:
+        fids = []
+        for item in _list_children(account, folder_fid):
+            fid = str((item or {}).get("fid") or "") if isinstance(item, dict) else ""
+            if fid:
+                fids.append(fid)
+        try:
+            for start in range(0, len(fids), 50):
+                batch = fids[start:start + 50]
+                result = account.delete(batch)
+                if isinstance(result, dict) and result.get("code") not in (0, None):
+                    raise RuntimeError(result.get("message") or "清空跨盘中转失败")
+                data = result.get("data") if isinstance(result, dict) else None
+                task_id = data.get("task_id") if isinstance(data, dict) else None
+                if task_id and hasattr(account, "query_task"):
+                    account.query_task(task_id, quiet=True)
+                removed += len(batch)
+        except Exception as exc:
+            report = transit_usage(account)
+            report["removed"] = removed
+            report["message"] = str(exc) or "清空跨盘中转失败"
+            return report
+    report = transit_usage(account)
+    report["removed"] = removed
+    return report
 
 
 def _begin_upload(interval_seconds):

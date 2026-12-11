@@ -2511,6 +2511,36 @@ def get_data():
     return jsonify({"success": True, "data": data})
 
 
+def _cross_fill_quark_account():
+    cfg = Config.read_json(CONFIG_PATH)
+    cookies = Config.get_cookies(cfg.get("cookie")) or []
+    if cookies is False or not cookies:
+        return None
+    return Quark(cookies[0])
+
+
+@app.route("/api/cross_fill/transit")
+def cross_fill_transit():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    from sdk.cross_fill import transit_usage
+    account = _cross_fill_quark_account()
+    report = transit_usage(account)
+    report["success"] = not report.get("message")
+    return jsonify(report)
+
+
+@app.route("/api/cross_fill/transit/clear", methods=["POST"])
+def cross_fill_transit_clear():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    from sdk.cross_fill import clear_transit_folder
+    account = _cross_fill_quark_account()
+    report = clear_transit_folder(account)
+    report["success"] = not report.get("message")
+    return jsonify(report)
+
+
 @app.route("/api/cross_fill/space")
 def cross_fill_space():
     if not is_login():

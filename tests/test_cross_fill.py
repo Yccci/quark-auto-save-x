@@ -7,6 +7,7 @@ from unittest.mock import patch
 from app.sdk.cross_fill import (
     JobStore,
     cross_fill_settings,
+    clear_transit_folder,
     delete_empty_transit_folder,
     _SpeedMeter,
     download_to_file,
@@ -23,6 +24,7 @@ from app.sdk.cross_fill import (
     space_report,
     task_wants_cross_fill,
     transit_folder_path,
+    transit_usage,
 )
 from app.sdk.pan115_cipher import make_upload_payload
 from app.sdk.pan115_upload import UploadRateLimited
@@ -314,6 +316,53 @@ class CrossFillTests(unittest.TestCase):
         with patch("app.sdk.cross_fill.time.sleep"):
             self.assertFalse(delete_empty_transit_folder(kept, "剧名"))
         self.assertEqual(kept.deleted, [])
+
+    def test_transit_usage_sums_nested_files_and_clear_keeps_root(self):
+        class Account:
+            def __init__(self):
+                self.deleted = []
+                self.dirs = {
+                    "root": [
+                        {"fid": "show", "dir": True, "file_name": "剧名"},
+                        {"fid": "loose", "dir": False, "file_name": "a.mkv", "size": 100},
+                    ],
+                    "show": [
+                        {"fid": "ep", "dir": False, "file_name": "01.mkv", "size": 250},
+                        {"fid": "sub", "dir": True, "file_name": "字幕"},
+                    ],
+                    "sub": [{"fid": "ass", "dir": False, "file_name": "01.ass", "size": 3}],
+                }
+
+            def get_fids(self, paths):
+                return [{"fid": "root"}] if paths == ["/云下载/跨盘中转"] else []
+
+            def ls_dir(self, fid):
+                return list(self.dirs.get(fid) or [])
+
+            def delete(self, ids):
+                self.deleted.extend(ids)
+                self.dirs["root"] = []
+                return {"code": 0}
+
+        account = Account()
+        usage = transit_usage(account)
+        self.assertEqual(usage["size"], 353)
+        self.assertEqual(usage["file_count"], 3)
+        self.assertEqual(usage["size_text"], "353 B")
+        self.assertEqual(usage["path"], "/云下载/跨盘中转")
+
+        cleared = clear_transit_folder(account)
+        self.assertEqual(account.deleted, ["show", "loose"])
+        self.assertEqual(cleared["removed"], 2)
+        self.assertEqual(cleared["size"], 0)
+        self.assertEqual(cleared["file_count"], 0)
+
+        class Missing:
+            def get_fids(self, _paths):
+                return []
+
+        self.assertEqual(transit_usage(Missing())["size"], 0)
+        self.assertEqual(transit_usage(None)["message"], "未配置夸克 Cookie")
 
     def test_background_queue_runs_one_job_and_leaves_the_next(self):
         with tempfile.TemporaryDirectory() as directory:
