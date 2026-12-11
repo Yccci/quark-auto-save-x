@@ -2544,6 +2544,14 @@ def cross_fill_clear_done():
     return jsonify({"success": True, "removed": removed})
 
 
+@app.route("/api/cross_fill/jobs/actions/clear_all", methods=["POST"])
+def cross_fill_clear_all():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    removed = get_store().clear_all()
+    return jsonify({"success": True, "removed": removed})
+
+
 @app.route("/api/cross_fill/jobs/actions/stop_all", methods=["POST"])
 def cross_fill_stop_all():
     if not is_login():

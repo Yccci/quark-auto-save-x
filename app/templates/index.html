@@ -2176,6 +2176,7 @@
               <h2 style="font-size: 1.5rem; margin: 0;">传输任务</h2>
               <div class="transfer-actions ml-auto">
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="clearFinishedCrossFillJobs">清空已完成</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="clearAllCrossFillJobs">全部清除</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="stopAllCrossFillJobs">全部停止</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="startAllCrossFillJobs">全部开始</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="loadCrossFillJobs">刷新</button>
@@ -9546,6 +9547,9 @@
         },
         clearFinishedCrossFillJobs() {
           axios.post("/api/cross_fill/jobs/actions/clear_done").then(() => this.loadCrossFillJobs());
+        },
+        clearAllCrossFillJobs() {
+          axios.post("/api/cross_fill/jobs/actions/clear_all").then(() => this.loadCrossFillJobs());
         },
         stopAllCrossFillJobs() {
           axios.post("/api/cross_fill/jobs/actions/stop_all").then(() => this.loadCrossFillJobs());

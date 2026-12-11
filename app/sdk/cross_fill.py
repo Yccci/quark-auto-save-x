@@ -348,6 +348,14 @@ class JobStore:
             return before - len(data["jobs"])
         return self._mutate(editor)
 
+    def clear_all(self):
+        def editor(data):
+            removed = len(data["jobs"])
+            data["jobs"] = []
+            data["active_id"] = ""
+            return removed
+        return self._mutate(editor)
+
     def stop_all(self):
         def editor(data):
             count = 0

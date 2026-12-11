@@ -67,6 +67,8 @@ class CrossFillTests(unittest.TestCase):
             self.assertEqual(store.get(failed["id"])["status"], "queued")
             self.assertIsNotNone(store.delete_job(failed["id"]))
             self.assertIsNone(store.get(failed["id"]))
+            self.assertEqual(store.clear_all(), 1)
+            self.assertEqual(store.list_jobs(), [])
 
     def test_only_limited_files_are_kept(self):
         chosen = [{"file_name": str(index)} for index in range(4)]
