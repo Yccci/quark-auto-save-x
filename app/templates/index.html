@@ -4864,6 +4864,7 @@
           if (!this.createTask.isEditMode) {
             this.resetCreateTaskShareAuthorState();
           }
+          this.restorePageScroll();
         });
         
         // 检查本地存储中的标签页状态
@@ -13337,21 +13338,25 @@
           this.showTmdbBindModal();
           if (this.tmdbBind.keyword) this.searchTmdbBind();
         },
+        restorePageScroll() {
+          if (document.querySelector('.modal.show')) return;
+          document.body.classList.remove('modal-open');
+          document.body.style.overflow = '';
+          document.body.style.paddingRight = '';
+          document.querySelectorAll('.modal').forEach((node) => {
+            node.style.overflowY = '';
+            node.style.zIndex = '';
+          });
+          document.querySelectorAll('.modal .modal-body').forEach((node) => {
+            node.style.overflowY = '';
+          });
+          document.querySelectorAll('.modal-backdrop').forEach((node) => node.remove());
+        },
         showTmdbBindModal() {
           const bindModal = document.getElementById('tmdbBindModal');
-          const createTaskModal = document.getElementById('createTaskModal');
-          const createOpen = createTaskModal && createTaskModal.classList.contains('show');
-          if (bindModal) bindModal.style.zIndex = createOpen ? '1060' : '';
+          const otherOpen = document.querySelector('.modal.show');
+          if (bindModal) bindModal.style.zIndex = otherOpen ? '1060' : '';
           $('#tmdbBindModal').modal('show');
-          if (!createOpen) return;
-          setTimeout(() => {
-            const backdrop = document.querySelector('.modal-backdrop:last-child');
-            if (backdrop) backdrop.style.zIndex = '1055';
-            if (createTaskModal.classList.contains('show')) {
-              document.body.classList.add('modal-open');
-              document.body.style.overflow = 'hidden';
-            }
-          }, 50);
         },
         searchTmdbBind() {
           const query = String(this.tmdbBind.keyword || '').trim();
@@ -18684,13 +18689,31 @@
         document.addEventListener('click', this.handleModalOutsideClick);
         document.addEventListener('click', this.handleFileManagerOutsideClick);
 
+        $('#tmdbBindModal').on('shown.bs.modal', () => {
+          const bindModal = document.getElementById('tmdbBindModal');
+          if (!bindModal || !bindModal.classList.contains('show')) return;
+          const otherOpen = Array.from(document.querySelectorAll('.modal.show')).some((node) => node !== bindModal);
+          if (!otherOpen) return;
+          bindModal.style.zIndex = '1060';
+          const backdrop = document.querySelector('.modal-backdrop:last-child');
+          if (backdrop) backdrop.style.zIndex = '1055';
+        });
         $('#tmdbBindModal').on('hidden.bs.modal', () => {
           const bindModal = document.getElementById('tmdbBindModal');
           if (bindModal) bindModal.style.zIndex = '';
-          const createTaskModal = document.getElementById('createTaskModal');
-          if (createTaskModal && createTaskModal.classList.contains('show')) {
+          document.querySelectorAll('.modal-backdrop').forEach((node, index) => {
+            node.style.zIndex = '';
+            if (index > 0) node.remove();
+          });
+          const stillOpen = document.querySelector('.modal.show');
+          if (stillOpen) {
             document.body.classList.add('modal-open');
-            document.body.style.overflow = 'hidden';
+            document.body.style.overflow = '';
+            stillOpen.style.overflowY = 'auto';
+            const modalBody = stillOpen.querySelector('.modal-body');
+            if (modalBody) modalBody.style.overflowY = 'auto';
+          } else {
+            this.restorePageScroll();
           }
         });
         
@@ -18737,6 +18760,7 @@
           if (!this.createTask.isEditMode) {
             this.resetCreateTaskShareAuthorState();
           }
+          this.restorePageScroll();
         });
         
         // 检查本地存储中的标签页状态
