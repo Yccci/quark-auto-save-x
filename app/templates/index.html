@@ -1357,7 +1357,9 @@
                         </div>
                         <input type="text" name="taskname[]" class="form-control" v-model="task.taskname" placeholder="必填" @focus="focusTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" @input="changeTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)">
                         <div class="input-group-append">
-                          <button class="btn btn-outline-secondary" type="button" @click="openTmdbBind(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" :title="task.tmdb_id ? ('已绑定 ' + (task.tmdb_title || '') ) : '绑定 TMDB，并按推荐文件夹填写保存路径'">{{ task.tmdb_id ? '已绑定' : '绑定' }}</button>
+                          <button class="btn btn-outline-secondary task-tmdb-bind" :class="{'file-manager-tmdb-bound': task.tmdb_id}" type="button" @click="openTmdbBind(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" :title="task.tmdb_id ? ('已绑定 ' + (task.tmdb_title || '')) : '绑定 TMDB，并按推荐文件夹填写保存路径'">
+                            <img src="./static/images/TMDB.svg" class="tmdb-icon" alt="TMDB">
+                          </button>
                           <div class="input-group-text" title="谷歌搜索">
                             <a target="_blank" :href="taskGoogleSearchUrl(task)"><i class="bi bi-google"></i></a>
                           </div>
@@ -2963,7 +2965,9 @@
                     </div>
                     <input type="text" name="taskname[]" class="form-control" v-model="createTask.taskData.taskname" placeholder="必填" @focus="focusTaskname(-1, createTask.taskData)" @input="changeTaskname(-1, createTask.taskData)">
                     <div class="input-group-append">
-                      <button class="btn btn-outline-secondary" type="button" @click="openTmdbBind(-1, createTask.taskData)" :title="createTask.taskData.tmdb_id ? ('已绑定 ' + (createTask.taskData.tmdb_title || '')) : '绑定 TMDB，并按推荐文件夹填写保存路径'">{{ createTask.taskData.tmdb_id ? '已绑定' : '绑定' }}</button>
+                      <button class="btn btn-outline-secondary task-tmdb-bind" :class="{'file-manager-tmdb-bound': createTask.taskData.tmdb_id}" type="button" @click="openTmdbBind(-1, createTask.taskData)" :title="createTask.taskData.tmdb_id ? ('已绑定 ' + (createTask.taskData.tmdb_title || '')) : '绑定 TMDB，并按推荐文件夹填写保存路径'">
+                        <img src="./static/images/TMDB.svg" class="tmdb-icon" alt="TMDB">
+                      </button>
                       <div class="input-group-text" title="谷歌搜索">
                         <a target="_blank" :href="taskGoogleSearchUrl(createTask.taskData)"><i class="bi bi-google"></i></a>
                       </div>

@@ -5022,12 +5022,23 @@ button.btn.file-manager-tmdb-bind {
   margin-left: 8px;
 }
 
-button.btn.file-manager-tmdb-bind.file-manager-tmdb-bound .tmdb-icon {
+button.btn.file-manager-tmdb-bind.file-manager-tmdb-bound .tmdb-icon,
+button.btn.task-tmdb-bind.file-manager-tmdb-bound .tmdb-icon {
   filter: none;
 }
 
-button.btn.file-manager-tmdb-bind:hover .tmdb-icon {
+button.btn.file-manager-tmdb-bind:hover .tmdb-icon,
+button.btn.task-tmdb-bind:hover .tmdb-icon {
   filter: brightness(0) invert(1);
+}
+
+.input-group-append > button.btn.task-tmdb-bind {
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 0;
 }
 
 /* 移动端文件整理页面按钮与前面元素的间距 */
