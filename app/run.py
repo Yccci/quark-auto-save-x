@@ -4819,7 +4819,10 @@ def add_task():
         return jsonify({"success": False, "code": 1, "message": "未登录"}), 401
     # 必选字段
     request_data = request.json
-    required_fields = ["taskname", "shareurl", "savepath"]
+    provider = str((request_data or {}).get("provider") or "")
+    required_fields = ["taskname", "savepath"]
+    if provider != "115":
+        required_fields.append("shareurl")
     for field in required_fields:
         if field not in request_data or not request_data[field]:
             return (

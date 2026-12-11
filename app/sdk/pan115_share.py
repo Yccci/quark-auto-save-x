@@ -1,6 +1,7 @@
-"""读取 115 分享目录，供命名预览和转存预览使用。"""
+"""读取 115 分享目录，供命名预览、转存和跨集补全使用。"""
 
 import copy
+import re
 import threading
 import time
 import urllib.parse
@@ -454,3 +455,107 @@ def receive_115_share(
             raise RuntimeError(_result_message(result, "115 转存失败"))
         received += len(chunk)
     return {"received": received, "duplicated": duplicated, "total": len(ids)}
+
+
+def list_115_own_filenames(
+    cookie: str,
+    cid: str,
+    rate_limit_seconds: float = 0.35,
+    http_get: Optional[Callable] = None,
+    depth: int = 1,
+) -> List[str]:
+    """列出保存目录里的文件名。默认再看一层子目录，用来识别已经转存的季文件夹。"""
+    getter = http_get or _default_http_get
+    names = []
+    folders = []
+    for item in _list_own_children(cookie, str(cid or "0"), rate_limit_seconds, getter):
+        folder_id = _folder_id_of(item)
+        if folder_id:
+            if depth > 0:
+                folders.append(folder_id)
+            continue
+        name = str(item.get("n") or item.get("name") or "").strip()
+        if name:
+            names.append(name)
+    for folder_id in folders[:8]:
+        names.extend(
+            list_115_own_filenames(cookie, folder_id, rate_limit_seconds, getter, depth - 1)
+        )
+    return names
+
+
+_QUALITY_PATTERNS = (
+    ("8k", re.compile(r"(?i)(?:\b8k\b|4320p)")),
+    ("4k", re.compile(r"(?i)(?:\b4k\b|2160p|\buhd\b)")),
+    ("1080p", re.compile(r"(?i)1080[pi]|\bfhd\b")),
+    ("720p", re.compile(r"(?i)\b720p\b")),
+    ("480p", re.compile(r"(?i)(?:\b480p\b|\b360p\b)")),
+    ("hdr", re.compile(r"(?i)\bhdr(?:10)?\+?\b")),
+    ("dv", re.compile(r"(?i)(?:\bdv\b|dovi|dolby\s*vision|杜比视界)")),
+)
+_RESOLUTION_RANK = {"8k": 5, "4k": 4, "1080p": 3, "720p": 2, "480p": 1}
+
+
+def quality_tags(name: str) -> set:
+    text = str(name or "")
+    return {key for key, pattern in _QUALITY_PATTERNS if pattern.search(text)}
+
+
+def matches_selected_qualities(name: str, selected) -> bool:
+    chosen = {str(item or "").strip().lower() for item in (selected or []) if str(item or "").strip()}
+    if not chosen:
+        return True
+    return bool(quality_tags(name) & chosen)
+
+
+def episode_key(name: str) -> str:
+    text = str(name or "")
+    matched = re.search(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,4})", text)
+    if matched:
+        return f"S{int(matched.group(1)):02d}E{int(matched.group(2)):02d}"
+    matched = re.search(r"第\s*(\d{1,4})\s*[集话期]", text)
+    if matched:
+        return f"E{int(matched.group(1)):02d}"
+    matched = re.search(r"(?<!\d)[Ee][Pp]?(\d{1,4})(?!\d)", text)
+    if matched:
+        return f"E{int(matched.group(1)):02d}"
+    return ""
+
+
+def file_identity(name: str) -> str:
+    key = episode_key(name)
+    if key:
+        return "ep:" + key
+    stem = re.sub(r"\.[^.]+$", "", str(name or ""))
+    stem = re.sub(
+        r"(?i)\b(?:8k|4k|2160p|1080p|720p|480p|360p|hdr(?:10)?\+?|dovi|dolby\s*vision|uhd|fhd|dv)\b",
+        " ",
+        stem,
+    )
+    stem = re.sub(r"[\s._\-\[\]()（）]+", "", stem).lower()
+    return "name:" + stem if stem else ""
+
+
+def choose_files_to_receive(candidates: List[dict], existing_names: List[str], qualities) -> List[dict]:
+    """同一集只留一份，已在保存目录里的集跳过，并按勾选的清晰度过滤。"""
+    existing = {file_identity(name) for name in (existing_names or []) if file_identity(name)}
+    best = {}
+    for item in candidates or []:
+        if not isinstance(item, dict) or item.get("dir"):
+            continue
+        name = str(item.get("file_name") or "")
+        if not name or not matches_selected_qualities(name, qualities):
+            continue
+        identity = file_identity(name)
+        if not identity or identity in existing:
+            continue
+        tags = quality_tags(name)
+        rank = max((_RESOLUTION_RANK.get(tag, 0) for tag in tags), default=0)
+        try:
+            size = int(item.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        current = best.get(identity)
+        if current is None or (rank, size) > current[0]:
+            best[identity] = ((rank, size), item)
+    return [pair[1] for pair in best.values()]

@@ -689,7 +689,7 @@
               </div>
             </div>
             
-            <div class="row title" title="资源搜索服务配置，用于任务名称智能搜索，查阅Wiki了解详情">
+            <div class="row title" title="115 任务运行时按任务名称搜索分享，用来补全还没有的剧集">
               <div class="col">
                 <h2 style="display: inline-block; font-size: 1.5rem;">搜索来源</h2>
                 <span class="badge badge-pill badge-light">
@@ -851,31 +851,6 @@
                   <span class="input-group-text">资源搜索屏蔽分享者</span>
                 </div>
                 <input type="text" class="form-control" v-model="formData.task_settings.search_blocked_sharers" placeholder="可选，输入需要屏蔽的资源分享者昵称，多个昵称用竖线分隔，如：张*三|李*四|王*五" title="设置资源搜索屏蔽分享者昵称，多个昵称用竖线分隔。搜索结果中，匹配昵称的分享链接将被自动隐藏，不会显示在列表中">
-              </div>
-            </div>
-
-            <div class="form-group task-auto-search-group">
-              <div class="task-auto-search-item">
-                <div class="input-group">
-                  <div class="input-group-prepend">
-                    <span class="input-group-text">创建任务时自动搜索资源</span>
-                  </div>
-                  <select class="form-control" v-model="formData.task_settings.auto_search_resources" title="启用后，在影视发现页面点击海报创建任务时，如果配置了有效的搜索来源，将自动触发资源搜索功能">
-                    <option value="enabled">启用</option>
-                    <option value="disabled">禁用</option>
-                  </select>
-                </div>
-              </div>
-              <div class="task-auto-search-item">
-                <div class="input-group">
-                  <div class="input-group-prepend">
-                    <span class="input-group-text">编辑任务时自动搜索资源</span>
-                  </div>
-                  <select class="form-control" v-model="formData.task_settings.auto_search_resources_on_edit" title="启用后，在所有任务编辑场景中修改任务名称时，如果配置了有效的搜索来源，将自动触发资源搜索功能">
-                    <option value="enabled">启用</option>
-                    <option value="disabled">禁用</option>
-                  </select>
-                </div>
               </div>
             </div>
 
@@ -1366,42 +1341,8 @@
                     <label class="col-sm-2 col-form-label">任务名称</label>
                     <div class="col-sm-10">
                       <div class="input-group">
-                        <input type="text" name="taskname[]" class="form-control" v-model="task.taskname" placeholder="必填" @focus="smart_param.showSuggestions=true;focusTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" @input="changeTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)">
-                        <div class="dropdown-menu show task-suggestions" v-if="smart_param.showSuggestions && smart_param.index === (task.__originalIndex !== undefined ? task.__originalIndex : index) && (smart_param.taskSuggestions.success || smart_param.isSearching)">
-                          <div class="task-suggestions-inner">
-                            <div class="dropdown-item text-muted" v-if="smart_param.isSearching" style="font-size:14px; padding: 0 8px; text-align: left;">
-                              <span v-if="smart_param.validating">
-                                <i class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i> 
-                                正在验证链接有效性...（{{ smart_param.validateProgress.current }}/{{ smart_param.validateProgress.total }}）<span v-if="smart_param.validateProgress.valid > 0">已找到 {{ smart_param.validateProgress.valid }} 个有效链接</span>
-                              </span>
-                              <span v-else>正在搜索资源...</span>
-                            </div>
-                            <div class="dropdown-item text-muted" v-else style="font-size:14px; padding-left: 8px; text-align: left;">
-                              {{ smart_param.taskSuggestions.message ? smart_param.taskSuggestions.message : smart_param.taskSuggestions.data && smart_param.taskSuggestions.data.length ? `以下资源由 ${(smart_param.taskSuggestions.source || '').replace(/,\s*/g, '、')} 搜索提供（仅显示有效链接，共 ${(smart_param.taskSuggestions.data || []).length} 个），如有侵权请联系资源发布方` : "未搜索到有效资源" }}
-                            </div>
-                            <div
-                              v-for="(suggestion, suggestionIndex) in smart_param.taskSuggestions.data || []"
-                              :key="(suggestion.shareurl || '') + '_' + (suggestion.taskname || '') + '_' + (suggestion.publish_date || '')"
-                              class="dropdown-item cursor-pointer"
-                              :class="{ 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
-                              @click.prevent="selectSuggestion(task.__originalIndex !== undefined ? task.__originalIndex : index, suggestion)"
-                              style="font-size: 14px;"
-                              :title="getSuggestionHoverTitle(suggestion, suggestionIndex)"
-                            >
-                              <span v-html="suggestion.verify ? '✅': ''"></span> {{ suggestion.taskname }}
-                              <small class="text-muted">
-                                <a :href="suggestion.shareurl" target="_blank" @click.stop> · {{ suggestion.shareurl.replace(/^https?:\/\/(?:pan\.(?:quark|qoark)\.cn|115\.com|115cdn\.com|anxia\.com)\/s\//, '').split('#')[0] }}</a>
-                                <template v-if="suggestion.source"><span class="source-badge" :class="suggestion.source.toLowerCase()" :data-publish-date="suggestion.publish_date ? ' · ' + formatPublishDate(suggestion.publish_date, suggestion.pansou_source, suggestion.source) : ''">{{ suggestion.source }}</span></template>
-                                <span v-if="getSuggestionSize(suggestion) > 0" class="suggestion-size">{{ getSuggestionSize(suggestion) | size }}</span>
-                              </small>
-                            </div>
-                          </div>
-                        </div>
-                        <div class="input-group-append" title="资源搜索">
-                          <button class="btn btn-primary" type="button" @click="searchSuggestions(task.__originalIndex !== undefined ? task.__originalIndex : index, task.taskname)">
-                            <i v-if="smart_param.isSearching && smart_param.index === (task.__originalIndex !== undefined ? task.__originalIndex : index)" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
-                            <i v-else class="bi bi-search"></i>
-                          </button>
+                        <input type="text" name="taskname[]" class="form-control" v-model="task.taskname" placeholder="必填" @focus="focusTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" @input="changeTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)">
+                        <div class="input-group-append">
                           <button class="btn btn-outline-secondary" type="button" @click="openTmdbBind(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" :title="task.tmdb_id ? ('已绑定 ' + (task.tmdb_title || '') ) : '绑定 TMDB，并按推荐文件夹填写保存路径'">{{ task.tmdb_id ? '已绑定' : '绑定' }}</button>
                           <div class="input-group-text" title="谷歌搜索">
                             <a target="_blank" :href="taskGoogleSearchUrl(task)"><i class="bi bi-google"></i></a>
@@ -1416,7 +1357,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="form-group row" title="这个任务使用的网盘。资源搜索、谷歌搜索和后续转存都按这里的选择处理">
+                  <div class="form-group row" title="这个任务使用的网盘。谷歌搜索和后续转存都按这里的选择处理">
                     <label class="col-sm-2 col-form-label">网盘</label>
                     <div class="col-sm-10">
                       <select class="form-control task-provider-select" :value="taskProviderOf(task)" @change="setTaskProvider(task, $event.target.value)">
@@ -1425,11 +1366,11 @@
                       </select>
                     </div>
                   </div>
-                  <div class="form-group row" title="支持子目录链接，Web端打开分享点入目录，复制浏览器的URL即可；支持带提取码链接，查阅Wiki了解详情">
+                  <div class="form-group row" :title="taskProviderOf(task) === '115' ? '115 可以不填。运行时按任务名称搜索多个分享，只补保存目录里还没有的集' : '支持子目录链接，Web端打开分享点入目录，复制浏览器的URL即可；支持带提取码链接，查阅Wiki了解详情'">
                     <label class="col-sm-2 col-form-label">分享链接</label>
                     <div class="col-sm-10">
                       <div class="input-group">
-                        <input type="text" name="shareurl[]" class="form-control" v-model="task.shareurl" placeholder="必填" @blur="changeShareurl(task)">
+                        <input type="text" name="shareurl[]" class="form-control" v-model="task.shareurl" :placeholder="taskProviderOf(task) === '115' ? '可选，留空则按任务名称自动补全' : '必填'" @blur="changeShareurl(task)">
                         <div class="input-group-append" v-if="task.shareurl">
                           <button type="button" class="btn btn-outline-secondary" @click="fileSelect.selectDir=true;fileSelect.previewRegex=false;showShareSelect(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="选择需转存的文件夹"><i class="bi bi-folder"></i></button>
                           <div class="input-group-text">
@@ -1482,6 +1423,17 @@
                       <datalist id="magicRegex">
                         <option v-for="(value, key) in formData.magic_regex" :key="key" :value="`${key}`" v-html="`${value.pattern.replace('<', '<\u200B')} → ${value.replace}`"></option>
                       </datalist>
+                    </div>
+                  </div>
+                  <div class="form-group row" title="只保存勾选了清晰度的文件。同一集只补一份，保存目录里已经有的集会跳过。都不勾选则不按清晰度过滤">
+                    <label class="col-sm-2 col-form-label">清晰度</label>
+                    <div class="col-sm-10">
+                      <div class="task-quality-options">
+                        <div class="form-check form-check-inline" v-for="item in videoQualityOptions" :key="'task-quality-' + index + '-' + item.id">
+                          <input class="form-check-input" type="checkbox" :id="'task-quality-' + index + '-' + item.id" :checked="taskHasQuality(task, item.id)" @change="toggleTaskQuality(task, item.id)">
+                          <label class="form-check-label" :for="'task-quality-' + index + '-' + item.id">{{ item.label }}</label>
+                        </div>
+                      </div>
                     </div>
                   </div>
                   
@@ -3012,42 +2964,8 @@
                 <label class="col-sm-2 col-form-label">任务名称</label>
                 <div class="col-sm-10">
                   <div class="input-group">
-                    <input type="text" name="taskname[]" class="form-control" v-model="createTask.taskData.taskname" placeholder="必填" @focus="smart_param.showSuggestions=true;focusTaskname(-1, createTask.taskData)" @input="changeTaskname(-1, createTask.taskData)">
-                    <div class="dropdown-menu show task-suggestions" v-if="smart_param.showSuggestions && smart_param.index === -1 && (smart_param.taskSuggestions.success || smart_param.isSearching)">
-                      <div class="task-suggestions-inner">
-                        <div class="dropdown-item text-muted" v-if="smart_param.isSearching" style="font-size:14px; padding: 0 8px; text-align: left;">
-                          <span v-if="smart_param.validating">
-                            <i class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
-                            正在验证链接有效性...（{{ smart_param.validateProgress.current }}/{{ smart_param.validateProgress.total }}）<span v-if="smart_param.validateProgress.valid > 0">已找到 {{ smart_param.validateProgress.valid }} 个有效链接</span>
-                          </span>
-                          <span v-else>正在搜索资源...</span>
-                        </div>
-                        <div class="dropdown-item text-muted" v-else style="font-size:14px; padding-left: 8px; text-align: left;">
-                          {{ smart_param.taskSuggestions.message ? smart_param.taskSuggestions.message : smart_param.taskSuggestions.data && smart_param.taskSuggestions.data.length ? `以下资源由 ${(smart_param.taskSuggestions.source || '').replace(/,\s*/g, '、')} 搜索提供（仅显示有效链接，共 ${(smart_param.taskSuggestions.data || []).length} 个），如有侵权请联系资源发布方` : "未搜索到有效资源" }}
-                        </div>
-                        <div
-                          v-for="(suggestion, suggestionIndex) in smart_param.taskSuggestions.data || []"
-                          :key="(suggestion.shareurl || '') + '_' + (suggestion.taskname || '') + '_' + (suggestion.publish_date || '')"
-                          class="dropdown-item cursor-pointer"
-                          :class="{ 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
-                          @click.prevent="selectSuggestion(-1, suggestion)"
-                          style="font-size: 14px;"
-                          :title="getSuggestionHoverTitle(suggestion, suggestionIndex)"
-                        >
-                          <span v-html="suggestion.verify ? '✅': ''"></span> {{ suggestion.taskname }}
-                          <small class="text-muted">
-                            <a :href="suggestion.shareurl" target="_blank" @click.stop> · {{ suggestion.shareurl.replace(/^https?:\/\/(?:pan\.(?:quark|qoark)\.cn|115\.com|115cdn\.com|anxia\.com)\/s\//, '').split('#')[0] }}</a>
-                            <template v-if="suggestion.source"><span class="source-badge" :class="suggestion.source.toLowerCase()" :data-publish-date="suggestion.publish_date ? ' · ' + formatPublishDate(suggestion.publish_date, suggestion.pansou_source, suggestion.source) : ''">{{ suggestion.source }}</span></template>
-                            <span v-if="getSuggestionSize(suggestion) > 0" class="suggestion-size">{{ getSuggestionSize(suggestion) | size }}</span>
-                          </small>
-                        </div>
-                      </div>
-                    </div>
-                    <div class="input-group-append" title="资源搜索">
-                      <button class="btn btn-primary" type="button" @click="searchSuggestions(-1, createTask.taskData.taskname)">
-                        <i v-if="smart_param.isSearching && smart_param.index === -1" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
-                        <i v-else class="bi bi-search"></i>
-                      </button>
+                    <input type="text" name="taskname[]" class="form-control" v-model="createTask.taskData.taskname" placeholder="必填" @focus="focusTaskname(-1, createTask.taskData)" @input="changeTaskname(-1, createTask.taskData)">
+                    <div class="input-group-append">
                       <button class="btn btn-outline-secondary" type="button" @click="openTmdbBind(-1, createTask.taskData)" :title="createTask.taskData.tmdb_id ? ('已绑定 ' + (createTask.taskData.tmdb_title || '')) : '绑定 TMDB，并按推荐文件夹填写保存路径'">{{ createTask.taskData.tmdb_id ? '已绑定' : '绑定' }}</button>
                       <div class="input-group-text" title="谷歌搜索">
                         <a target="_blank" :href="taskGoogleSearchUrl(createTask.taskData)"><i class="bi bi-google"></i></a>
@@ -3062,7 +2980,7 @@
                   </div>
                 </div>
               </div>
-              <div class="form-group row" title="这个任务使用的网盘。资源搜索、谷歌搜索和后续转存都按这里的选择处理">
+              <div class="form-group row" title="这个任务使用的网盘。谷歌搜索和后续转存都按这里的选择处理">
                 <label class="col-sm-2 col-form-label">网盘</label>
                 <div class="col-sm-10">
                   <select class="form-control task-provider-select" :value="taskProviderOf(createTask.taskData)" @change="setTaskProvider(createTask.taskData, $event.target.value)">
@@ -3071,11 +2989,11 @@
                   </select>
                 </div>
               </div>
-              <div class="form-group row" title="支持子目录链接，Web端打开分享点入目录，复制浏览器的URL即可；支持带提取码链接，查阅Wiki了解详情">
+              <div class="form-group row" :title="taskProviderOf(createTask.taskData) === '115' ? '115 可以不填。运行时按任务名称搜索多个分享，只补保存目录里还没有的集' : '支持子目录链接，Web端打开分享点入目录，复制浏览器的URL即可；支持带提取码链接，查阅Wiki了解详情'">
                 <label class="col-sm-2 col-form-label">分享链接</label>
                 <div class="col-sm-10">
                   <div class="input-group">
-                    <input type="text" name="shareurl[]" class="form-control" v-model="createTask.taskData.shareurl" placeholder="必填" @blur="changeShareurl(createTask.taskData)" @input="onEditTaskShareurlInput">
+                    <input type="text" name="shareurl[]" class="form-control" v-model="createTask.taskData.shareurl" :placeholder="taskProviderOf(createTask.taskData) === '115' ? '可选，留空则按任务名称自动补全' : '必填'" @blur="changeShareurl(createTask.taskData)" @input="onEditTaskShareurlInput">
                     <div class="input-group-append" v-if="createTask.taskData.shareurl">
                       <button type="button" class="btn btn-outline-secondary" @click="fileSelect.selectDir=true;fileSelect.previewRegex=false;showShareSelect(-1)" title="选择需转存的文件夹"><i class="bi bi-folder"></i></button>
                       <div class="input-group-text">
@@ -3128,6 +3046,17 @@
                   <datalist id="magicRegex">
                     <option v-for="(value, key) in formData.magic_regex" :key="key" :value="`${key}`" v-html="`${value.pattern.replace('<', '<\u200B')} → ${value.replace}`"></option>
                   </datalist>
+                </div>
+              </div>
+              <div class="form-group row" title="只保存勾选了清晰度的文件。同一集只补一份，保存目录里已经有的集会跳过。都不勾选则不按清晰度过滤">
+                <label class="col-sm-2 col-form-label">清晰度</label>
+                <div class="col-sm-10">
+                  <div class="task-quality-options">
+                    <div class="form-check form-check-inline" v-for="item in videoQualityOptions" :key="'create-quality-' + item.id">
+                      <input class="form-check-input" type="checkbox" :id="'create-quality-' + item.id" :checked="taskHasQuality(createTask.taskData, item.id)" @change="toggleTaskQuality(createTask.taskData, item.id)">
+                      <label class="form-check-label" :for="'create-quality-' + item.id">{{ item.label }}</label>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -3575,9 +3504,19 @@
           use_episode_naming: false,
           use_tmdb_naming: true,
           provider: "quark",
+          video_qualities: [],
           execution_mode: null, // 将在openCreateTaskModal中设置为formData.execution_mode
           auto_extract_archive: "" // 空字符串表示继承全局设置
         },
+        videoQualityOptions: [
+          { id: "8k", label: "8K" },
+          { id: "4k", label: "4K" },
+          { id: "1080p", label: "1080P" },
+          { id: "720p", label: "720P" },
+          { id: "480p", label: "480P" },
+          { id: "hdr", label: "HDR" },
+          { id: "dv", label: "杜比视界" }
+        ],
         run_log: "",
         runtimeLogs: [],
         runtimeLogLoading: false,
@@ -4034,7 +3973,9 @@
           use_tmdb_naming: false,
             update_subdir: "",
             startfid: "",
-            shareurl_ban: null
+            shareurl_ban: null,
+            provider: "quark",
+            video_qualities: []
           }
         }
       },
@@ -9927,6 +9868,7 @@
           if (!this.formData.tasklist) 
             this.formData.tasklist = [];
           let newTask = { ...this.newTask };
+          newTask.video_qualities = [];
 
           if (this.formData.tasklist.length > 0) {
             const lastTask = this.getLastTaskByCurrentFilter();
@@ -10793,19 +10735,16 @@
         },
         changeTaskname(index, task) {
           this.syncSavePathWithTaskname(index, task);
-          if (this.smart_param.searchTimer) {
-            clearTimeout(this.smart_param.searchTimer);
-          }
-          this.smart_param.searchTimer = setTimeout(() => {
-            // 统一“编辑任务名称”场景：包含任务列表编辑、编辑任务弹窗、创建/添加任务时在名称输入框中的修改
-            const isEditScenario = (index !== undefined && index !== null) || this.createTask.isEditMode;
-            const autoSearchEnabledOnEdit =
-              (this.formData.task_settings || {}).auto_search_resources_on_edit !== 'disabled';
-            if (!isEditScenario || autoSearchEnabledOnEdit) {
-              this.searchSuggestions(index, task.taskname, 0);
-            }
-          }, 1000);
-
+        },
+        taskHasQuality(task, id) {
+          return Array.isArray(task && task.video_qualities) && task.video_qualities.indexOf(id) >= 0;
+        },
+        toggleTaskQuality(task, id) {
+          if (!task) return;
+          if (!Array.isArray(task.video_qualities)) this.$set(task, 'video_qualities', []);
+          const qualityIndex = task.video_qualities.indexOf(id);
+          if (qualityIndex >= 0) task.video_qualities.splice(qualityIndex, 1);
+          else task.video_qualities.push(id);
         },
 
         // 从列表移除任务并保存；删除后重拍分享快照，避免索引错位导致 shareurl_subscribed_since 被误刷新
@@ -17621,6 +17560,7 @@
             this.resetCreateTaskShareAuthorState();
             // 使用 newTask 的完整结构初始化，再由智能填充覆盖
             this.createTask.taskData = { ...this.newTask };
+            this.createTask.taskData.video_qualities = [];
             // 应用系统配置的执行周期默认选项
             this.createTask.taskData.execution_mode = this.formData.execution_mode || 'manual';
 
@@ -17640,15 +17580,6 @@
 
             // 打开创建任务模态框
             $('#createTaskModal').modal('show');
-
-            // 如果启用了自动搜索资源且配置了有效的搜索来源，自动触发资源搜索
-            this.$nextTick(() => {
-              if (this.formData.task_settings.auto_search_resources === 'enabled' &&
-                  this.hasAnyValidSearchSource() &&
-                  this.createTask.taskData.taskname) {
-                this.searchSuggestions(-1, this.createTask.taskData.taskname);
-              }
-            });
           } catch (error) {
             console.error('创建任务时出错:', error);
           }
@@ -17665,6 +17596,7 @@
             
             // 重置任务数据为默认值，使用 newTask 的完整结构
             this.createTask.taskData = { ...this.newTask };
+            this.createTask.taskData.video_qualities = [];
             this.createTask.taskData.execution_mode = this.formData.execution_mode || 'manual';
             let lastTask = null;
             if (this.formData.tasklist && this.formData.tasklist.length > 0) {
@@ -17912,6 +17844,7 @@
           this.createTask.editTaskIndex = null;
           // 重置任务数据，使用 newTask 的完整结构
           this.createTask.taskData = { ...this.newTask };
+          this.createTask.taskData.video_qualities = [];
         },
         async confirmCreateTask() {
           // 确认创建任务
@@ -17922,7 +17855,7 @@
             this.createTask.error = '任务名称不能为空';
             return;
           }
-          if (!this.createTask.taskData.shareurl.trim()) {
+          if (this.taskProviderOf(this.createTask.taskData) !== '115' && !(this.createTask.taskData.shareurl || '').trim()) {
             this.createTask.error = '分享链接不能为空';
             return;
           }
@@ -17994,7 +17927,7 @@
             this.createTask.error = '任务名称不能为空';
             return;
           }
-          if (!this.createTask.taskData.shareurl.trim()) {
+          if (this.taskProviderOf(this.createTask.taskData) !== '115' && !(this.createTask.taskData.shareurl || '').trim()) {
             this.createTask.error = '分享链接不能为空';
             return;
           }
@@ -18073,7 +18006,7 @@
             this.createTask.error = '任务名称不能为空';
             return;
           }
-          if (!this.createTask.taskData.shareurl.trim()) {
+          if (this.taskProviderOf(this.createTask.taskData) !== '115' && !(this.createTask.taskData.shareurl || '').trim()) {
             this.createTask.error = '分享链接不能为空';
             return;
           }
@@ -18154,7 +18087,7 @@
             this.createTask.error = '任务名称不能为空';
             return;
           }
-          if (!this.createTask.taskData.shareurl.trim()) {
+          if (this.taskProviderOf(this.createTask.taskData) !== '115' && !(this.createTask.taskData.shareurl || '').trim()) {
             this.createTask.error = '分享链接不能为空';
             return;
           }
@@ -18237,7 +18170,7 @@
             this.createTask.error = '任务名称不能为空';
             return;
           }
-          if (!this.createTask.taskData.shareurl.trim()) {
+          if (this.taskProviderOf(this.createTask.taskData) !== '115' && !(this.createTask.taskData.shareurl || '').trim()) {
             this.createTask.error = '分享链接不能为空';
             return;
           }

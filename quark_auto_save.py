@@ -3171,6 +3171,7 @@ class Quark:
         # 应用过滤词过滤
         if task.get("filterwords"):
             share_file_list = advanced_filter_files(share_file_list, task["filterwords"])
+        share_file_list = _filter_by_video_qualities(share_file_list, task.get("video_qualities"))
 
         # 获取目标目录文件列表
         savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}{subdir_path}")
@@ -5523,20 +5524,198 @@ def _115_child_share_url(share_url, fid, name):
     return f"{base}#/list/share/{folder}"
 
 
+_115_SHARE_FETCH_LIMIT = 5
+_115_SUBDIR_LIMIT = 4
+_SEASON_DIR_RE = re.compile(
+    r"(?i)(?:^|[^a-z0-9])(?:s\d{1,2}|season[ ._-]*\d{1,2}|第\s*\d{1,2}\s*季)(?:[^a-z0-9]|$)"
+)
+_QUALITY_LABELS = {
+    "8k": "8K",
+    "4k": "4K",
+    "1080p": "1080P",
+    "720p": "720P",
+    "480p": "480P",
+    "hdr": "HDR",
+    "dv": "杜比视界",
+}
+
+
+def _filter_by_video_qualities(file_list, qualities):
+    selected = [str(item).strip() for item in (qualities or []) if str(item or "").strip()]
+    if not selected or not file_list:
+        return file_list
+    try:
+        from app.sdk.pan115_share import matches_selected_qualities
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app.sdk.pan115_share import matches_selected_qualities
+    return [
+        item for item in file_list
+        if item.get("dir") or matches_selected_qualities(item.get("file_name") or "", selected)
+    ]
+
+
+def _115_share_key(url):
+    match = re.search(r"/s/([^?#/\s]+)", str(url or ""), flags=re.IGNORECASE)
+    return match.group(1).lower() if match else str(url or "").strip().lower()
+
+
+def _115_search_keyword(taskname):
+    name = str(taskname or "").strip()
+    patterns = (
+        r"^(.*?)\s+S\d+$",
+        r"^(.*?)[\s.\-_]+S\d+E\d+$",
+        r"^(.*?)\s+第\s*\d+\s*季$",
+        r"^(.*?)[\s.\-_]+第\s*\d+\s*季$",
+        r"^(.*?)\s+第[一二三四五六七八九十零]+季$",
+        r"^(.*?)[\s.\-_]+第[一二三四五六七八九十零]+季$",
+    )
+    for pattern in patterns:
+        matched = re.match(pattern, name, flags=re.IGNORECASE)
+        if matched:
+            cleaned = re.sub(r"[\s.\-_]+$", "", matched.group(1).strip())
+            if cleaned:
+                return cleaned
+    return name
+
+
+def _search_115_share_urls(taskname):
+    keyword = _115_search_keyword(taskname)
+    if len(keyword) < 2:
+        return []
+    urls = []
+    sources = (CONFIG_DATA or {}).get("source") or {}
+    cs_data = sources.get("cloudsaver") or {}
+    if cs_data.get("server") and cs_data.get("username") and cs_data.get("password"):
+        try:
+            from app.sdk.cloudsaver import CloudSaver
+            client = CloudSaver(cs_data.get("server"))
+            client.set_auth(
+                cs_data.get("username", ""),
+                cs_data.get("password", ""),
+                cs_data.get("token", ""),
+            )
+            search = client.auto_login_search(keyword)
+            if search.get("success"):
+                if search.get("new_token"):
+                    cs_data["token"] = search.get("new_token")
+                results = client.clean_search_results(search.get("data"), "115")
+                if isinstance(results, list):
+                    urls.extend(item.get("shareurl") for item in results if item.get("shareurl"))
+            else:
+                print(f"CloudSaver 搜索失败: {search.get('message')}")
+        except Exception as exc:
+            print(f"CloudSaver 搜索失败: {exc}")
+    ps_data = sources.get("pansou") or {}
+    if ps_data.get("server"):
+        try:
+            from app.sdk.pansou import PanSou
+            result = PanSou(ps_data.get("server")).search(keyword, "115")
+            if result.get("success") and isinstance(result.get("data"), list):
+                urls.extend(item.get("shareurl") for item in result.get("data") if item.get("shareurl"))
+            elif not result.get("success"):
+                print(f"PanSou 搜索失败: {result.get('message')}")
+        except Exception as exc:
+            print(f"PanSou 搜索失败: {exc}")
+    return [url for url in urls if url]
+
+
+def _115_dir_rank(name, qualities):
+    try:
+        from app.sdk.pan115_share import quality_tags
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app.sdk.pan115_share import quality_tags
+    tags = quality_tags(name)
+    selected = {str(item).strip().lower() for item in (qualities or []) if str(item or "").strip()}
+    if selected and tags & selected:
+        return 0
+    if selected and tags:
+        return 3
+    if _SEASON_DIR_RE.search(str(name or "")) or tags:
+        return 1
+    return 2
+
+
+def _115_take_files(entries, share_url):
+    files = []
+    for item in entries or []:
+        if not isinstance(item, dict) or item.get("dir"):
+            continue
+        copied = dict(item)
+        copied["share_url"] = share_url
+        files.append(copied)
+    return files
+
+
+def _collect_115_share_files(share_url, cookie, rate, cache_ttl, qualities, startfid="", fetch_detail=None):
+    fetch = fetch_detail
+    if fetch is None:
+        from app.sdk.pan115_share import fetch_115_share_detail, parse_115_share_url
+        def fetch(url):
+            return fetch_115_share_detail(url, cookie, rate, cache_ttl)
+    else:
+        from app.sdk.pan115_share import parse_115_share_url
+
+    detail = fetch(share_url)
+    entries = list(detail.get("list") or [])
+    parsed = parse_115_share_url(share_url)
+    if str(parsed.get("cid") or "0") == "0" and len(entries) == 1 and entries[0].get("dir"):
+        folder = entries[0]
+        share_url = _115_child_share_url(share_url, folder.get("fid"), folder.get("file_name"))
+        detail = fetch(share_url)
+        entries = list(detail.get("list") or [])
+    if startfid:
+        start_index = next((i for i, item in enumerate(entries) if str(item.get("fid") or "") == str(startfid)), None)
+        if start_index is not None:
+            entries = entries[start_index:]
+    files = _115_take_files(entries, share_url)
+    folders = [item for item in entries if isinstance(item, dict) and item.get("dir")]
+    folders.sort(key=lambda item: (_115_dir_rank(item.get("file_name"), qualities), str(item.get("file_name") or "")))
+    nested_budget = _115_SUBDIR_LIMIT
+    for folder in folders[:_115_SUBDIR_LIMIT]:
+        child_url = _115_child_share_url(share_url, folder.get("fid"), folder.get("file_name"))
+        child_entries = list((fetch(child_url).get("list") or []))
+        files.extend(_115_take_files(child_entries, child_url))
+        season_folders = [
+            item for item in child_entries
+            if isinstance(item, dict) and item.get("dir") and _SEASON_DIR_RE.search(str(item.get("file_name") or ""))
+        ]
+        for season in season_folders:
+            if nested_budget <= 0:
+                break
+            nested_budget -= 1
+            season_url = _115_child_share_url(child_url, season.get("fid"), season.get("file_name"))
+            season_entries = list((fetch(season_url).get("list") or []))
+            files.extend(_115_take_files(season_entries, season_url))
+    return files
+
+
+def _quality_text(qualities):
+    labels = []
+    for item in qualities or []:
+        key = str(item or "").strip().lower()
+        if key:
+            labels.append(_QUALITY_LABELS.get(key, key))
+    return "、".join(labels) if labels else "不限"
+
+
 def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
     try:
         from app.sdk.pan115_share import (
+            choose_files_to_receive,
             ensure_115_save_dir,
-            fetch_115_share_detail,
-            parse_115_share_url,
+            is_115_share_url,
+            list_115_own_filenames,
             receive_115_share,
         )
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from app.sdk.pan115_share import (
+            choose_files_to_receive,
             ensure_115_save_dir,
-            fetch_115_share_detail,
-            parse_115_share_url,
+            is_115_share_url,
+            list_115_own_filenames,
             receive_115_share,
         )
 
@@ -5555,45 +5734,101 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
         print()
         print(f"#{str(display_index).zfill(2)}------------------")
         print(f"任务名称: {task.get('taskname')}")
-        print(f"分享链接: {task.get('shareurl')}")
+        print(f"分享链接: {task.get('shareurl') or '（按任务名称搜索）'}")
         print(f"保存路径: {task.get('savepath')}")
+        print(f"清晰度: {_quality_text(task.get('video_qualities'))}")
         print("网盘: 115")
         allowed, reason = _task_in_schedule(task, ignore_execution_rules)
         if not allowed:
             print(reason)
             continue
+        manual = ""
         if task.get("shareurl_ban"):
-            print(f"分享已失效: {task.get('shareurl_ban')}")
-            add_notify(f"❗《{task.get('taskname')}》分享已失效: {task.get('shareurl_ban')}\n")
-            continue
+            print(f"已保存的分享失效，改为搜索其他分享: {task.get('shareurl_ban')}")
+        else:
+            manual = str(task.get("shareurl") or "").strip()
         try:
-            share_url = task.get("shareurl") or ""
-            detail = fetch_115_share_detail(share_url, cookie, rate, cache_ttl)
-            entries = list(detail.get("list") or [])
-            parsed = parse_115_share_url(share_url)
-            if str(parsed.get("cid") or "0") == "0" and len(entries) == 1 and entries[0].get("dir"):
-                folder = entries[0]
-                inner_url = _115_child_share_url(share_url, folder.get("fid"), folder.get("file_name"))
-                detail = fetch_115_share_detail(inner_url, cookie, rate, cache_ttl)
-                entries = list(detail.get("list") or [])
+            searched = _search_115_share_urls(task.get("taskname"))
+            urls = []
+            seen = set()
+            for url in ([manual] if manual else []) + list(searched or []):
+                if not is_115_share_url(url):
+                    continue
+                key = _115_share_key(url)
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                urls.append(url)
+                if len(urls) >= _115_SHARE_FETCH_LIMIT:
+                    break
+            if not urls:
+                message = "没有找到可转存的 115 分享"
+                print(message)
+                add_notify(f"《{task.get('taskname')}》{message}\n")
+                continue
+            print(f"候选分享 {len(urls)} 个")
+            candidates = []
+            manual_key = _115_share_key(manual) if manual else ""
+            for url in urls:
+                try:
+                    files = _collect_115_share_files(
+                        url,
+                        cookie,
+                        rate,
+                        cache_ttl,
+                        task.get("video_qualities"),
+                        startfid=str(task.get("startfid") or "") if manual_key and _115_share_key(url) == manual_key else "",
+                    )
+                    candidates.extend(files)
+                    print(f"读取分享 {_115_share_key(url)}：{len(files)} 个文件")
+                except Exception as exc:
+                    print(f"读取分享失败 {_115_share_key(url)}: {exc}")
             if task.get("filterwords"):
-                entries = advanced_filter_files(entries, task.get("filterwords"))
-            startfid = str(task.get("startfid") or "")
-            if startfid:
-                start_index = next((i for i, item in enumerate(entries) if str(item.get("fid") or "") == startfid), None)
-                if start_index is not None:
-                    entries = entries[start_index:]
-            file_ids = [str(item.get("fid") or "") for item in entries if str(item.get("fid") or "")]
-            if not file_ids:
-                print("没有需要转存的文件")
-                add_notify(f"《{task.get('taskname')}》没有需要转存的文件\n")
+                candidates = advanced_filter_files(candidates, task.get("filterwords"))
+            if not candidates:
+                message = "没有读到可转存的文件"
+                print(message)
+                add_notify(f"《{task.get('taskname')}》{message}\n")
                 continue
             dest_cid = ensure_115_save_dir(cookie, task.get("savepath") or "", rate)
-            result = receive_115_share(cookie, share_url, dest_cid, file_ids, rate)
-            if result.get("received"):
-                message = f"转存完成，新增 {result['received']} 项"
-                if result.get("duplicated"):
-                    message += f"，{result['duplicated']} 项已在网盘中"
+            existing = list_115_own_filenames(cookie, dest_cid, rate)
+            chosen = choose_files_to_receive(candidates, existing, task.get("video_qualities"))
+            print(f"候选文件 {len(candidates)} 个，保存目录已有 {len(existing)} 个文件，准备补 {len(chosen)} 个")
+            if not chosen:
+                message = "没有需要补的剧集，已有文件已跳过"
+                print(message)
+                add_notify(f"《{task.get('taskname')}》{message}\n")
+                continue
+            grouped = {}
+            order = []
+            for item in chosen:
+                url = item.get("share_url") or ""
+                fid = str(item.get("fid") or "")
+                if not url or not fid:
+                    continue
+                if url not in grouped:
+                    grouped[url] = []
+                    order.append(url)
+                grouped[url].append(fid)
+            received = 0
+            duplicated = 0
+            errors = []
+            for url in order:
+                try:
+                    result = receive_115_share(cookie, url, dest_cid, grouped[url], rate)
+                    received += int(result.get("received") or 0)
+                    duplicated += int(result.get("duplicated") or 0)
+                except Exception as exc:
+                    errors.append(str(exc))
+                    print(f"转存分享失败 {_115_share_key(url)}: {exc}")
+            if received:
+                message = f"跨集补全完成，新增 {received} 个文件"
+                if duplicated:
+                    message += f"，{duplicated} 个已在网盘中"
+                if errors:
+                    message += f"，{len(errors)} 个分享转存失败"
+            elif errors:
+                message = f"转存失败: {errors[0]}"
             else:
                 message = "文件已在网盘中，没有新文件"
             print(message)
