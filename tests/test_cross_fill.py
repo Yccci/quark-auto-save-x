@@ -1,16 +1,19 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from app.sdk.cross_fill import (
     JobStore,
     cross_fill_settings,
+    delete_empty_transit_folder,
     execute_job,
     limit_cross_fill_files,
     new_job,
     run_batch,
     space_report,
     task_wants_cross_fill,
+    transit_folder_path,
 )
 from app.sdk.pan115_cipher import make_upload_payload
 from app.sdk.pan115_upload import UploadRateLimited
@@ -113,6 +116,31 @@ class CrossFillTests(unittest.TestCase):
             self.assertEqual(store.get(jobs[1]["id"])["status"], "failed")
             self.assertIn("暂停", store.get(jobs[1]["id"])["message"])
             self.assertFalse(os.path.exists(os.path.join(directory, jobs[0]["id"] + ".part")))
+
+    def test_empty_task_folder_is_deleted(self):
+        class Account:
+            def __init__(self, listing):
+                self.listing = listing
+                self.deleted = []
+
+            def get_fids(self, _paths):
+                return [{"fid": "task-folder"}]
+
+            def ls_dir(self, _fid):
+                return list(self.listing)
+
+            def delete(self, ids):
+                self.deleted.extend(ids)
+
+        empty = Account([])
+        self.assertTrue(delete_empty_transit_folder(empty, "剧名/第一季"))
+        self.assertEqual(empty.deleted, ["task-folder"])
+        self.assertEqual(transit_folder_path("剧名/第一季"), "/云下载/跨盘中转/剧名 第一季")
+
+        kept = Account([{"fid": "file-1", "file_name": "a.mkv"}])
+        with patch("app.sdk.cross_fill.time.sleep"):
+            self.assertFalse(delete_empty_transit_folder(kept, "剧名"))
+        self.assertEqual(kept.deleted, [])
 
     def test_upload_payload_can_be_built(self):
         packed = make_upload_payload({

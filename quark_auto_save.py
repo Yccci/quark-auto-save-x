@@ -6206,6 +6206,13 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             print(f"跨盘补源 {latest.get('file_name')}: {latest.get('message')}")
 
         run_batch(jobs, runner, store, settings["file_interval_seconds"])
+        try:
+            from app.sdk.cross_fill import delete_empty_transit_folder, transit_folder_path
+        except ImportError:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from app.sdk.cross_fill import delete_empty_transit_folder, transit_folder_path
+        if delete_empty_transit_folder(quark_account, task.get("taskname")):
+            print(f"已删除夸克中转目录 {transit_folder_path(task.get('taskname'))}")
         if store.paused():
             print("115 上传被限流，后续跨盘补源已暂停")
             add_notify(f"《{task.get('taskname')}》115 上传被限流，跨盘补源已暂停\n")

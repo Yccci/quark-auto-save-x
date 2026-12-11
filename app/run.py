@@ -2548,7 +2548,7 @@ def cross_fill_cancel(job_id):
 
 def _retry_cross_fill_job(job_id):
     try:
-        from sdk.cross_fill import cross_fill_settings, execute_job
+        from sdk.cross_fill import cross_fill_settings, delete_empty_transit_folder, execute_job
         cfg = Config.read_json(CONFIG_PATH)
         ensure_cross_fill_settings(cfg)
         cookies = Config.get_cookies(cfg.get("cookie")) or []
@@ -2564,7 +2564,9 @@ def _retry_cross_fill_job(job_id):
             return
         account = Quark(cookies[0])
         job = store.get(job_id) or {"id": job_id}
-        execute_job(job, account, cookie_115, cross_fill_settings(cfg), store)
+        finished = execute_job(job, account, cookie_115, cross_fill_settings(cfg), store)
+        if (finished or {}).get("status") == "done":
+            delete_empty_transit_folder(account, (finished or {}).get("taskname"))
     except Exception as exc:
         try:
             get_store().update(job_id, status="failed", message=str(exc), progress=0)

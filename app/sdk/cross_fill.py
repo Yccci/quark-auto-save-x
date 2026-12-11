@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -476,6 +477,41 @@ def _delete_quark_source(account, fid):
         account.delete([fid])
     except Exception:
         return
+
+
+def transit_folder_path(taskname):
+    cleaned = re.sub(r'[\\/:*?"<>|]+', " ", str(taskname or "")).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)[:80].strip() or "未命名"
+    return f"/云下载/跨盘中转/{cleaned}"
+
+
+def delete_empty_transit_folder(account, taskname):
+    """任务目录里已经没有文件时，删掉任务名这一层。上层「跨盘中转」保留。"""
+    if account is None or not hasattr(account, "get_fids") or not hasattr(account, "delete"):
+        return False
+    path = transit_folder_path(taskname)
+    try:
+        found = account.get_fids([path]) or []
+    except Exception:
+        return False
+    folder_fid = str((found[0] or {}).get("fid") or "") if found else ""
+    if not folder_fid or not hasattr(account, "ls_dir"):
+        return False
+    for _ in range(3):
+        try:
+            listing = account.ls_dir(folder_fid)
+        except Exception:
+            return False
+        if not isinstance(listing, list):
+            return False
+        if not listing:
+            try:
+                account.delete([folder_fid])
+            except Exception:
+                return False
+            return True
+        time.sleep(1)
+    return False
 
 
 def execute_job(job, account, cookie_115, settings, store, download=None, upload=None, remove_source=None):
