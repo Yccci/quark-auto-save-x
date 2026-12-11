@@ -1147,10 +1147,6 @@
 
           <div v-if="activeTab === 'tasklist'">
             <div style="height: 20px;"></div>
-            <div class="btn-group task-provider-tabs" role="group">
-              <button type="button" class="btn" :class="activeTaskProvider === 'quark' ? 'btn-primary' : 'btn-outline-primary'" @click="setActiveTaskProvider('quark')">夸克网盘</button>
-              <button type="button" class="btn" :class="activeTaskProvider === '115' ? 'btn-primary' : 'btn-outline-primary'" @click="setActiveTaskProvider('115')">115网盘</button>
-            </div>
             <div class="row tasklist-filter-row" style="margin-bottom: 8px;">
               <div class="col-xl-4 col-lg-4 col-md-6 mb-2 mb-lg-0">
                 <div class="input-group">
@@ -1281,12 +1277,13 @@
             <!-- 任务列表：列表视图 -->
             <template v-if="tasklist.viewMode === 'list'">
             <div v-for="(task, index) in sortedTasklist" :key="'list-'+index" class="task mb-3" v-show="shouldShowTasklist">
-              <template v-if="taskMatchesProvider(task) && (taskDirSelected == '' || task.taskname == taskDirSelected) && task.taskname.includes(taskNameFilter) && tasklistFilterByType(task) && tasklistFilterByStatus(task)">
+              <template v-if="(taskDirSelected == '' || task.taskname == taskDirSelected) && task.taskname.includes(taskNameFilter) && tasklistFilterByType(task) && tasklistFilterByStatus(task)">
                 <hr>
                 <div class="form-group row" style="align-items:center" :title="getTaskShareSubscriptionHoverText(task)">
                   <div class="col pl-0" data-toggle="collapse" :data-target="'#collapse_'+index" aria-expanded="true" :aria-controls="'collapse_'+index">
                     <div class="btn btn-block text-left">
                       <i class="bi bi-caret-right-fill"></i> #<span v-html="`${String((task.__originalIndex !== undefined ? task.__originalIndex : index) + 1).padStart(2, '0')} ${task.taskname}`"></span>
+                      <span class="task-provider-badge">{{ taskProviderOf(task) === '115' ? '115' : '夸克' }}</span>
                       <template v-for="key in formData.button_display_order">
                         <span v-if="key==='latest_transfer_file' && formData.button_display.latest_transfer_file !== 'disabled' && taskLatestFiles[task.taskname]"
                               class="task-latest-file"
@@ -1387,6 +1384,15 @@
                           </div>
                         </div>
                       </div>
+                    </div>
+                  </div>
+                  <div class="form-group row" title="这个任务使用的网盘。资源搜索、谷歌搜索和后续转存都按这里的选择处理">
+                    <label class="col-sm-2 col-form-label">网盘</label>
+                    <div class="col-sm-10">
+                      <select class="form-control task-provider-select" :value="taskProviderOf(task)" @change="setTaskProvider(task, $event.target.value)">
+                        <option value="quark">夸克网盘</option>
+                        <option value="115">115网盘</option>
+                      </select>
                     </div>
                   </div>
                   <div class="form-group row" title="支持子目录链接，Web端打开分享点入目录，复制浏览器的URL即可；支持带提取码链接，查阅Wiki了解详情">
@@ -1537,7 +1543,7 @@
                 <div class="discovery-item"
                      v-for="(task, index) in sortedTasklist"
                      :key="'poster-'+(task.taskname || index)"
-                     v-if="taskMatchesProvider(task) && (taskDirSelected == '' || task.taskname == taskDirSelected) && task.taskname.includes(taskNameFilter) && tasklistFilterByType(task) && tasklistFilterByStatus(task)">
+                     v-if="(taskDirSelected == '' || task.taskname == taskDirSelected) && task.taskname.includes(taskNameFilter) && tasklistFilterByType(task) && tasklistFilterByStatus(task)">
                   <div class="discovery-poster"
                        :title="getTaskShareSubscriptionHoverText(task)"
                        @mouseenter="handleManagementPosterHover($event, getCalendarTaskByName(task.taskname) || {})">
@@ -3026,6 +3032,15 @@
                   </div>
                 </div>
               </div>
+              <div class="form-group row" title="这个任务使用的网盘。资源搜索、谷歌搜索和后续转存都按这里的选择处理">
+                <label class="col-sm-2 col-form-label">网盘</label>
+                <div class="col-sm-10">
+                  <select class="form-control task-provider-select" :value="taskProviderOf(createTask.taskData)" @change="setTaskProvider(createTask.taskData, $event.target.value)">
+                    <option value="quark">夸克网盘</option>
+                    <option value="115">115网盘</option>
+                  </select>
+                </div>
+              </div>
               <div class="form-group row" title="支持子目录链接，Web端打开分享点入目录，复制浏览器的URL即可；支持带提取码链接，查阅Wiki了解详情">
                 <label class="col-sm-2 col-form-label">分享链接</label>
                 <div class="col-sm-10">
@@ -3547,7 +3562,6 @@
         taskDirs: [""],
         taskDirSelected: "",
         taskNameFilter: "",
-        activeTaskProvider: "quark",
         pan115Qr: {
           apps: [],
           app: "wechatmini",
@@ -4200,9 +4214,6 @@
               if (!this.tasklistFilterByType(task)) {
                 return false;
               }
-              if (!this.taskMatchesProvider(task)) {
-                return false;
-              }
               return this.tasklistFilterByStatus(task);
             });
           } catch (e) {
@@ -4514,7 +4525,7 @@
           
           const taskNames = new Set();
           this.formData.tasklist.forEach(task => {
-            if (task.taskname && this.taskMatchesProvider(task)) {
+            if (task.taskname) {
               taskNames.add(task.taskname);
             }
           });
@@ -6232,14 +6243,12 @@
             if (!this.formData.tasklist || this.formData.tasklist.length === 0) {
               return null;
             }
-            const providerTasks = this.formData.tasklist.filter(task => this.taskMatchesProvider(task));
-            if (!providerTasks.length) return null;
             if (!this.tasklist || !this.tasklist.selectedType || this.tasklist.selectedType === 'all') {
-              return providerTasks[providerTasks.length - 1];
+              return this.formData.tasklist[this.formData.tasklist.length - 1];
             }
-            const filteredTasks = providerTasks.filter(task => this.tasklistFilterByType(task));
+            const filteredTasks = this.formData.tasklist.filter(task => this.tasklistFilterByType(task));
             if (filteredTasks.length === 0) {
-              return providerTasks[providerTasks.length - 1];
+              return this.formData.tasklist[this.formData.tasklist.length - 1];
             }
             return filteredTasks[filteredTasks.length - 1];
           } catch (e) {
@@ -9877,11 +9886,11 @@
             this.formData.tasklist = [];
           let newTask = { ...this.newTask };
 
-          newTask.provider = this.activeTaskProvider || "quark";
           if (this.formData.tasklist.length > 0) {
             const lastTask = this.getLastTaskByCurrentFilter();
             if (lastTask) {
               newTask.savepath = lastTask.savepath || "";
+              newTask.provider = lastTask.provider === '115' ? '115' : 'quark';
             }
             this.applyDefaultTaskNaming(newTask, lastTask);
           } else {
@@ -11849,7 +11858,8 @@
               // 接收到数据后，过滤无效链接
               if (sessionId !== this.smart_param.searchSessionId) return; // 旧会话结果忽略
               if (response.data.success && response.data.data && response.data.data.length > 0) {
-                const provider = this.activeTaskProvider || 'quark';
+                const currentTask = index === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[index];
+                const provider = this.taskProviderOf(currentTask);
                 const matched = response.data.data.filter(item => this.shareMatchesProvider(item && item.shareurl, provider));
                 if (!matched.length) {
                   this.smart_param.taskSuggestions = {
@@ -12966,13 +12976,16 @@
           }
           return shareurl;
         },
-        taskMatchesProvider(task) {
-          const provider = task && task.provider === '115' ? '115' : 'quark';
-          return provider === (this.activeTaskProvider || 'quark');
+        taskProviderOf(task) {
+          return task && task.provider === '115' ? '115' : 'quark';
         },
-        setActiveTaskProvider(provider) {
-          this.activeTaskProvider = provider === '115' ? '115' : 'quark';
-          this.taskDirSelected = '';
+        setTaskProvider(task, provider) {
+          if (!task) return;
+          const next = provider === '115' ? '115' : 'quark';
+          if (task.provider === next) return;
+          this.$set(task, 'provider', next);
+          this.smart_param.showSuggestions = false;
+          this.smart_param.taskSuggestions = { success: false, data: [] };
         },
         shareMatchesProvider(url, provider) {
           const text = String(url || '').toLowerCase();
@@ -12981,7 +12994,7 @@
         },
         taskGoogleSearchUrl(task) {
           const name = this.cleanTaskNameForSearch(task && task.taskname);
-          const provider = (task && task.provider) || this.activeTaskProvider || 'quark';
+          const provider = this.taskProviderOf(task);
           const quoted = provider === '115' ? '"115.com"' : '"pan.quark.cn/s"';
           return `https://www.google.com/search?q=${encodeURIComponent(quoted + ' ' + name)}`;
         },
@@ -13185,7 +13198,7 @@
           task.tmdb_episode_counts = binding.tmdb_episode_counts || {};
           task.content_type = task.tmdb_media_type === 'movie' ? 'movie' : (task.content_type && task.content_type !== 'movie' ? task.content_type : 'tv');
           if (!task.taskname) task.taskname = title;
-          task.provider = task.provider || this.activeTaskProvider || 'quark';
+          if (!task.provider) task.provider = 'quark';
           const preset = (this.savePathPresetOptions || []).find(item => item.keyword === this.activeSavePathPresetKeyword(task)) || (this.savePathPresetOptions || [])[0];
           const base = preset && preset.savepath ? String(preset.savepath).replace(/\/+$/, '') : '';
           task.savepath = (base ? base + '/' : '/') + folder;
@@ -17562,12 +17575,12 @@
             // 重置任务数据为默认值，使用 newTask 的完整结构
             this.createTask.taskData = { ...this.newTask };
             this.createTask.taskData.execution_mode = this.formData.execution_mode || 'manual';
-            this.createTask.taskData.provider = this.activeTaskProvider || "quark";
             let lastTask = null;
             if (this.formData.tasklist && this.formData.tasklist.length > 0) {
               lastTask = this.getLastTaskByCurrentFilter();
               if (lastTask) {
                 this.createTask.taskData.savepath = lastTask.savepath || "";
+                this.createTask.taskData.provider = lastTask.provider === '115' ? '115' : 'quark';
               }
             }
             this.applyDefaultTaskNaming(this.createTask.taskData, lastTask);
