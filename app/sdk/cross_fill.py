@@ -1146,8 +1146,24 @@ def _ensure_quark_folder(account, path):
     raise RuntimeError(message or "创建夸克中转目录失败")
 
 
+def _listing_of(account, folder_fid):
+    listing = account.ls_dir(folder_fid) if hasattr(account, "ls_dir") else []
+    return listing if isinstance(listing, list) else []
+
+
+def _bind_transit_file(store, current, matched, size):
+    store.update(
+        current.get("id"),
+        quark_fid=str(matched.get("fid")),
+        size=int(matched.get("size") or size),
+    )
+    refreshed = store.get(current.get("id")) or dict(current)
+    refreshed["quark_fid"] = str(matched.get("fid"))
+    return refreshed
+
+
 def materialize_share_file(account, job, store):
-    """把分享文件转存进夸克中转目录，并记下网盘文件编号。已经有编号时直接返回。"""
+    """把分享文件转存进夸克中转目录，并记下网盘文件编号。已经有编号或同名文件时直接用现成的。"""
     current = dict(job or {})
     if current.get("quark_fid"):
         return current
@@ -1155,8 +1171,13 @@ def materialize_share_file(account, job, store):
     pwd_id = str(current.get("pwd_id") or "")
     if not share_fid or not pwd_id:
         raise RuntimeError("缺少夸克分享文件，无法转入中转目录")
-    store.update(current.get("id"), status="downloading", message="正在转存到夸克中转目录", progress=0)
     folder_fid = _ensure_quark_folder(account, transit_folder_path(current.get("taskname")))
+    source_name = current.get("source_name") or current.get("file_name")
+    size = int(current.get("size") or 0)
+    existing = _match_saved_file(_listing_of(account, folder_fid), source_name, size)
+    if existing and existing.get("fid"):
+        return _bind_transit_file(store, current, existing, size)
+    store.update(current.get("id"), status="downloading", message="正在转存到夸克中转目录", progress=0)
     result = account.save_file(
         [share_fid],
         [str(current.get("share_fid_token") or "")],
@@ -1172,23 +1193,11 @@ def materialize_share_file(account, job, store):
     elif code not in (41017,):
         message = result.get("message") if isinstance(result, dict) else ""
         raise RuntimeError(message or "夸克转存到中转目录失败")
-    source_name = current.get("source_name") or current.get("file_name")
-    size = int(current.get("size") or 0)
     for _ in range(3):
         time.sleep(1)
-        listing = account.ls_dir(folder_fid) if hasattr(account, "ls_dir") else []
-        if not isinstance(listing, list):
-            listing = []
-        matched = _match_saved_file(listing, source_name, size)
+        matched = _match_saved_file(_listing_of(account, folder_fid), source_name, size)
         if matched and matched.get("fid"):
-            store.update(
-                current.get("id"),
-                quark_fid=str(matched.get("fid")),
-                size=int(matched.get("size") or size),
-            )
-            refreshed = store.get(current.get("id")) or dict(current)
-            refreshed["quark_fid"] = str(matched.get("fid"))
-            return refreshed
+            return _bind_transit_file(store, current, matched, size)
     raise RuntimeError("夸克中转目录里没有找到这个文件")
 
 

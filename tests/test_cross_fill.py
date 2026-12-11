@@ -401,6 +401,10 @@ class CrossFillTests(unittest.TestCase):
 
     def test_materialize_records_quark_fid(self):
         class Account:
+            def __init__(self):
+                self.saved = None
+                self.listing = []
+
             def get_fids(self, _paths):
                 return []
 
@@ -409,10 +413,11 @@ class CrossFillTests(unittest.TestCase):
 
             def save_file(self, fids, tokens, folder, pwd, stoken):
                 self.saved = (fids, tokens, folder, pwd, stoken)
+                self.listing = [{"fid": "own-1", "file_name": "GOSICK 09.mp4", "size": 5, "dir": False}]
                 return {"code": 0, "data": {}}
 
             def ls_dir(self, _fid):
-                return [{"fid": "own-1", "file_name": "GOSICK 09.mp4", "size": 5, "dir": False}]
+                return list(self.listing)
 
         with tempfile.TemporaryDirectory() as directory:
             store = JobStore(os.path.join(directory, "jobs.json"))
@@ -436,6 +441,46 @@ class CrossFillTests(unittest.TestCase):
             self.assertEqual(refreshed["quark_fid"], "own-1")
             self.assertEqual(account.saved[0], ["share-file"])
             self.assertEqual(account.saved[3], "pwd")
+
+    def test_materialize_reuses_same_name_in_transit_folder(self):
+        class Account:
+            def __init__(self):
+                self.saved = False
+
+            def get_fids(self, _paths):
+                return [{"fid": "folder"}]
+
+            def save_file(self, *_args):
+                self.saved = True
+                return {"code": 0, "data": {}}
+
+            def ls_dir(self, _fid):
+                return [
+                    {"fid": "old", "file_name": "GOSICK 09.mp4", "size": 5, "dir": False},
+                    {"fid": "other", "file_name": "GOSICK 10.mp4", "size": 5, "dir": False},
+                ]
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = JobStore(os.path.join(directory, "jobs.json"))
+            job = new_job(
+                "gosick",
+                "哥特萝莉侦探事件簿 (2011) - S01E09.mp4",
+                5,
+                "",
+                "cid",
+                "/tv",
+                source_name="GOSICK 09.mp4",
+                pwd_id="pwd",
+                stoken="stoken",
+                share_fid="share-file",
+                share_fid_token="token",
+            )
+            store.upsert(job)
+            account = Account()
+            refreshed = materialize_share_file(account, job, store)
+            self.assertEqual(refreshed["quark_fid"], "old")
+            self.assertFalse(account.saved)
+            self.assertNotEqual(store.get(job["id"])["message"], "正在转存到夸克中转目录")
 
     def test_cross_fill_choice_log_explains_unrecognized_episode_and_cap(self):
         from app.sdk.pan115_share import describe_cross_fill_choice
