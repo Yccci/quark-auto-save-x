@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -9,8 +10,10 @@ from app.sdk.cross_fill import (
     delete_empty_transit_folder,
     execute_job,
     limit_cross_fill_files,
+    materialize_share_file,
     new_job,
     run_batch,
+    run_queued_job,
     space_report,
     task_wants_cross_fill,
     transit_folder_path,
@@ -141,6 +144,71 @@ class CrossFillTests(unittest.TestCase):
         with patch("app.sdk.cross_fill.time.sleep"):
             self.assertFalse(delete_empty_transit_folder(kept, "剧名"))
         self.assertEqual(kept.deleted, [])
+
+    def test_background_queue_runs_one_job_and_leaves_the_next(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = JobStore(os.path.join(directory, "jobs.json"))
+            first = new_job("剧", "a.mkv", 5, "fid-a", "cid", "/剧", share_fid="share-a", pwd_id="pwd")
+            second = new_job("剧", "b.mkv", 5, "fid-b", "cid", "/剧")
+            store.upsert(first)
+            store.upsert(second)
+            seen = []
+
+            def run_one(job):
+                seen.append(job["file_name"])
+                store.update(job["id"], status="done", message="完成", progress=100)
+
+            done = run_queued_job(store, run_one)
+            self.assertEqual(done["status"], "done")
+            self.assertEqual(seen, ["a.mkv"])
+            self.assertEqual(store.get(second["id"])["status"], "queued")
+            store.set_pause(time.time() + 60)
+            self.assertIsNone(store.claim_next_queued())
+            store.set_pause(0)
+            nxt = run_queued_job(store, run_one)
+            self.assertEqual(nxt["file_name"], "b.mkv")
+
+            store.update(first["id"], status="uploading", message="上传中")
+            self.assertEqual(store.requeue_interrupted(), 1)
+            self.assertEqual(store.get(first["id"])["status"], "queued")
+
+    def test_materialize_records_quark_fid(self):
+        class Account:
+            def get_fids(self, _paths):
+                return []
+
+            def mkdir(self, _path):
+                return {"data": {"fid": "folder"}}
+
+            def save_file(self, fids, tokens, folder, pwd, stoken):
+                self.saved = (fids, tokens, folder, pwd, stoken)
+                return {"code": 0, "data": {}}
+
+            def ls_dir(self, _fid):
+                return [{"fid": "own-1", "file_name": "GOSICK 09.mp4", "size": 5, "dir": False}]
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = JobStore(os.path.join(directory, "jobs.json"))
+            job = new_job(
+                "gosick",
+                "哥特萝莉侦探事件簿 (2011) - S01E09.mp4",
+                5,
+                "",
+                "cid",
+                "/tv",
+                source_name="GOSICK 09.mp4",
+                pwd_id="pwd",
+                stoken="stoken",
+                share_fid="share-file",
+                share_fid_token="token",
+            )
+            store.upsert(job)
+            account = Account()
+            with patch("app.sdk.cross_fill.time.sleep"):
+                refreshed = materialize_share_file(account, job, store)
+            self.assertEqual(refreshed["quark_fid"], "own-1")
+            self.assertEqual(account.saved[0], ["share-file"])
+            self.assertEqual(account.saved[3], "pwd")
 
     def test_cross_fill_choice_log_explains_unrecognized_episode_and_cap(self):
         from app.sdk.pan115_share import describe_cross_fill_choice

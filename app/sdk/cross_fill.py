@@ -250,6 +250,53 @@ class JobStore:
             return None
         return self._mutate(editor)
 
+    def claim_next_queued(self):
+        """取最早一个排队任务并标成进行中。已经有任务在传时返回空。"""
+        def editor(data):
+            if time.time() < float(data.get("pause_until") or 0):
+                return None
+            active_id = str(data.get("active_id") or "")
+            if active_id:
+                active = next((item for item in data["jobs"] if item.get("id") == active_id), None)
+                if active and active.get("status") in ("queued", "downloading", "uploading"):
+                    return None
+                data["active_id"] = ""
+            for item in data["jobs"]:
+                if item.get("status") != "queued" or item.get("cancel"):
+                    continue
+                item["status"] = "downloading"
+                item["message"] = "准备传输"
+                item["updated_at"] = _now()
+                item["status_text"] = STATUS_TEXT["downloading"]
+                data["active_id"] = item.get("id")
+                return dict(item)
+            return None
+        return self._mutate(editor)
+
+    def release_active(self, job_id):
+        def editor(data):
+            if str(data.get("active_id") or "") == str(job_id or ""):
+                data["active_id"] = ""
+            return None
+        return self._mutate(editor)
+
+    def requeue_interrupted(self):
+        """进程中断后，把停在下载或上传中的任务放回队列。"""
+        def editor(data):
+            data["active_id"] = ""
+            count = 0
+            for item in data["jobs"]:
+                if item.get("status") not in ("downloading", "uploading"):
+                    continue
+                item["status"] = "queued"
+                item["message"] = "中断后重新排队"
+                item["progress"] = 0
+                item["updated_at"] = _now()
+                item["status_text"] = STATUS_TEXT["queued"]
+                count += 1
+            return count
+        return self._mutate(editor)
+
     def request_cancel(self, job_id):
         def editor(data):
             for item in data["jobs"]:
@@ -296,9 +343,9 @@ def get_store():
         return _store
 
 
-def new_job(taskname, file_name, size, quark_fid, target_cid, savepath):
+def new_job(taskname, file_name, size, quark_fid, target_cid, savepath, **extra):
     now = _now()
-    return {
+    job = {
         "id": uuid.uuid4().hex[:12],
         "taskname": str(taskname or ""),
         "file_name": str(file_name or ""),
@@ -314,6 +361,11 @@ def new_job(taskname, file_name, size, quark_fid, target_cid, savepath):
         "created_at": now,
         "updated_at": now,
     }
+    for key in ("source_name", "pwd_id", "stoken", "share_fid", "share_fid_token"):
+        value = str((extra or {}).get(key) or "").strip()
+        if value:
+            job[key] = value
+    return job
 
 
 def _merge_cookie(base, extra):
@@ -604,6 +656,147 @@ def execute_job(job, account, cookie_115, settings, store, download=None, upload
         return store.get(job_id)
     finally:
         _remove_file(local_path)
+
+
+def _match_saved_file(listing, name, size):
+    matches = [
+        item for item in listing or []
+        if isinstance(item, dict) and not item.get("dir") and item.get("file_name") == name
+    ]
+    if not matches:
+        return None
+    if size:
+        sized = [item for item in matches if int(item.get("size") or 0) == int(size)]
+        if sized:
+            return sized[-1]
+    return matches[-1]
+
+
+def _ensure_quark_folder(account, path):
+    found = account.get_fids([path]) or []
+    if found and found[0].get("fid"):
+        return found[0]["fid"]
+    created = account.mkdir(path)
+    data = created.get("data") if isinstance(created, dict) else {}
+    fid = str((data or {}).get("fid") or "")
+    if fid:
+        return fid
+    found = account.get_fids([path]) or []
+    if found and found[0].get("fid"):
+        return found[0]["fid"]
+    message = created.get("message") if isinstance(created, dict) else ""
+    raise RuntimeError(message or "创建夸克中转目录失败")
+
+
+def materialize_share_file(account, job, store):
+    """把分享文件转存进夸克中转目录，并记下网盘文件编号。已经有编号时直接返回。"""
+    current = dict(job or {})
+    if current.get("quark_fid"):
+        return current
+    share_fid = str(current.get("share_fid") or "")
+    pwd_id = str(current.get("pwd_id") or "")
+    if not share_fid or not pwd_id:
+        raise RuntimeError("缺少夸克分享文件，无法转入中转目录")
+    store.update(current.get("id"), status="downloading", message="正在转存到夸克中转目录", progress=0)
+    folder_fid = _ensure_quark_folder(account, transit_folder_path(current.get("taskname")))
+    result = account.save_file(
+        [share_fid],
+        [str(current.get("share_fid_token") or "")],
+        folder_fid,
+        pwd_id,
+        str(current.get("stoken") or ""),
+    )
+    code = result.get("code") if isinstance(result, dict) else -1
+    if code == 0:
+        task_id = ((result.get("data") or {}).get("task_id"))
+        if task_id and hasattr(account, "query_task"):
+            account.query_task(task_id, quiet=True)
+    elif code not in (41017,):
+        message = result.get("message") if isinstance(result, dict) else ""
+        raise RuntimeError(message or "夸克转存到中转目录失败")
+    source_name = current.get("source_name") or current.get("file_name")
+    size = int(current.get("size") or 0)
+    for _ in range(3):
+        time.sleep(1)
+        listing = account.ls_dir(folder_fid) if hasattr(account, "ls_dir") else []
+        if not isinstance(listing, list):
+            listing = []
+        matched = _match_saved_file(listing, source_name, size)
+        if matched and matched.get("fid"):
+            store.update(
+                current.get("id"),
+                quark_fid=str(matched.get("fid")),
+                size=int(matched.get("size") or size),
+            )
+            refreshed = store.get(current.get("id")) or dict(current)
+            refreshed["quark_fid"] = str(matched.get("fid"))
+            return refreshed
+    raise RuntimeError("夸克中转目录里没有找到这个文件")
+
+
+def run_queued_job(store, run_one):
+    """执行一个排队任务。没有排队任务时返回空。"""
+    job = store.claim_next_queued()
+    if not job:
+        return None
+    try:
+        run_one(job)
+    except Exception as exc:
+        current = store.get(job.get("id")) or {}
+        if current.get("status") in ("queued", "downloading", "uploading"):
+            store.update(job.get("id"), status="failed", message=str(exc) or "跨盘补源失败", progress=0)
+    finally:
+        current = store.get(job.get("id")) or {}
+        if current.get("status") in ("queued", "downloading", "uploading"):
+            store.update(job.get("id"), status="failed", message=current.get("message") or "跨盘补源中断", progress=0)
+        store.release_active(job.get("id"))
+    return store.get(job.get("id"))
+
+
+_worker_started = False
+
+
+def start_background_worker(run_one, interval_seconds, poll_seconds=2):
+    """在常驻进程里串行处理传输队列。任务脚本把文件写入队列后就可以退出。"""
+    global _worker_started
+    with _store_guard:
+        if _worker_started:
+            return False
+        _worker_started = True
+
+    def loop():
+        lock_path = get_store().path + ".worker"
+        while True:
+            handle = None
+            try:
+                directory = os.path.dirname(lock_path)
+                if directory:
+                    os.makedirs(directory, exist_ok=True)
+                handle = open(lock_path, "a+")
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    time.sleep(max(1, float(poll_seconds or 2)))
+                    continue
+                get_store().requeue_interrupted()
+                while True:
+                    finished = run_queued_job(get_store(), run_one)
+                    if finished:
+                        delay = interval_seconds() if callable(interval_seconds) else interval_seconds
+                        time.sleep(max(0, float(delay or 0)))
+                    else:
+                        time.sleep(max(1, float(poll_seconds or 2)))
+            except Exception:
+                time.sleep(max(1, float(poll_seconds or 2)))
+            finally:
+                if handle is not None:
+                    try:
+                        handle.close()
+                    except OSError:
+                        pass
+
+    threading.Thread(target=loop, name="cross-fill-worker", daemon=True).start()
+    return True
 
 
 def run_batch(jobs, runner, store, interval_seconds):

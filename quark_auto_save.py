@@ -6052,91 +6052,6 @@ def _quality_text(task):
     return _QUALITY_PRIORITY_LABELS.get(priority, priority)
 
 
-def _cross_fill_transit_path(taskname):
-    cleaned = re.sub(r'[\\/:*?"<>|]+', " ", str(taskname or "")).strip()
-    cleaned = re.sub(r"\s+", " ", cleaned)[:80].strip() or "未命名"
-    return f"/云下载/跨盘中转/{cleaned}"
-
-
-def _quark_dir_fid(account, path):
-    found = account.get_fids([path]) or []
-    if found and found[0].get("fid"):
-        return found[0]["fid"]
-    created = account.mkdir(path)
-    data = created.get("data") if isinstance(created, dict) else {}
-    fid = str((data or {}).get("fid") or "")
-    if fid:
-        return fid
-    found = account.get_fids([path]) or []
-    if found and found[0].get("fid"):
-        return found[0]["fid"]
-    message = created.get("message") if isinstance(created, dict) else ""
-    raise RuntimeError(message or "创建夸克中转目录失败")
-
-
-def _match_transit_file(listing, name, size):
-    matches = [
-        item for item in listing or []
-        if isinstance(item, dict) and not item.get("dir") and item.get("file_name") == name
-    ]
-    if not matches:
-        return None
-    if size:
-        sized = [item for item in matches if int(item.get("size") or 0) == int(size)]
-        if sized:
-            return sized[-1]
-    return matches[-1]
-
-
-def _materialize_quark_transit(account, taskname, chosen):
-    folder_fid = _quark_dir_fid(account, _cross_fill_transit_path(taskname))
-    grouped = {}
-    order = []
-    for item in chosen or []:
-        key = (str(item.get("pwd_id") or ""), str(item.get("stoken") or ""))
-        if not item.get("fid") or not key[0]:
-            continue
-        if key not in grouped:
-            grouped[key] = []
-            order.append(key)
-        grouped[key].append(item)
-    for key in order:
-        items = grouped[key]
-        result = account.save_file(
-            [item.get("fid") for item in items],
-            [item.get("share_fid_token") or "" for item in items],
-            folder_fid,
-            key[0],
-            key[1],
-        )
-        code = result.get("code") if isinstance(result, dict) else -1
-        if code == 0:
-            task_id = ((result.get("data") or {}).get("task_id"))
-            if task_id:
-                account.query_task(task_id, quiet=True)
-        elif code not in (41017,):
-            message = result.get("message") if isinstance(result, dict) else ""
-            raise RuntimeError(message or "夸克转存到中转目录失败")
-    listing = []
-    for _ in range(3):
-        time.sleep(1)
-        listing = account.ls_dir(folder_fid)
-        if not isinstance(listing, list):
-            listing = []
-        if all(_match_transit_file(listing, item.get("file_name"), item.get("size")) for item in chosen):
-            break
-    saved = []
-    for item in chosen or []:
-        matched = _match_transit_file(listing, item.get("file_name"), item.get("size"))
-        saved.append({
-            "file_name": item.get("file_name") or "",
-            "size": int((matched or item).get("size") or item.get("size") or 0),
-            "quark_fid": str((matched or {}).get("fid") or ""),
-            "context_name": item.get("context_name") or "",
-        })
-    return saved
-
-
 def _cross_fill_upload_name(task, filename, context=""):
     """勾了 TMDB 自动命名时，上传到 115 用「片名 (年份) - S01E02」。识别不出就保留原名。"""
     if not isinstance(task, dict) or not task.get("use_tmdb_naming"):
@@ -6170,11 +6085,9 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
     try:
         from app.sdk.cross_fill import (
             cross_fill_settings,
-            execute_job,
             get_store,
             limit_cross_fill_files,
             new_job,
-            run_batch,
             task_wants_cross_fill,
         )
         from app.sdk.pan115_share import (
@@ -6184,16 +6097,13 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             file_allowed_by_tmdb,
             list_115_own_filenames,
         )
-        from app.sdk.pan115_upload import UploadRateLimited
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from app.sdk.cross_fill import (
             cross_fill_settings,
-            execute_job,
             get_store,
             limit_cross_fill_files,
             new_job,
-            run_batch,
             task_wants_cross_fill,
         )
         from app.sdk.pan115_share import (
@@ -6203,7 +6113,6 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             file_allowed_by_tmdb,
             list_115_own_filenames,
         )
-        from app.sdk.pan115_upload import UploadRateLimited
     if not task_wants_cross_fill(task):
         return
     settings = cross_fill_settings(CONFIG_DATA)
@@ -6283,10 +6192,10 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             print("跨盘补源：夸克没有可补的缺集")
             return
         picked = _join_log_names([item.get("file_name") for item in chosen], 12)
-        print(f"跨盘补源：准备补 {len(chosen)} 个文件，一次只传一个。本轮选中：{picked}")
-        saved = _materialize_quark_transit(quark_account, task.get("taskname"), chosen)
-        jobs = []
-        for item in saved:
+        print(f"跨盘补源：本轮选中 {len(chosen)} 个。文件名：{picked}")
+        queued = 0
+        failed = 0
+        for item in chosen:
             upload_name = _cross_fill_upload_name(
                 task, item.get("file_name") or "", item.get("context_name") or ""
             )
@@ -6294,50 +6203,29 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
                 task.get("taskname"),
                 upload_name,
                 item.get("size"),
-                item.get("quark_fid"),
+                "",
                 dest_cid,
                 task.get("savepath") or "",
+                source_name=item.get("file_name") or "",
+                pwd_id=item.get("pwd_id") or "",
+                stoken=item.get("stoken") or "",
+                share_fid=item.get("fid") or "",
+                share_fid_token=item.get("share_fid_token") or "",
             )
-            if not item.get("quark_fid"):
+            if not job.get("share_fid") or not job.get("pwd_id"):
                 job["status"] = "failed"
-                job["message"] = "夸克中转目录里没有找到这个文件"
-            store.upsert(job)
-            if item.get("quark_fid"):
-                jobs.append(job)
-
-        def runner(job):
-            execute_job(job, quark_account, cookie, settings, store)
-            latest = store.get(job.get("id")) or {}
-            print(f"跨盘补源 {latest.get('file_name')}: {latest.get('message')}")
-
-        run_batch(jobs, runner, store, settings["file_interval_seconds"])
-        try:
-            from app.sdk.cross_fill import delete_empty_transit_folder, transit_folder_path
-        except ImportError:
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            from app.sdk.cross_fill import delete_empty_transit_folder, transit_folder_path
-        if delete_empty_transit_folder(quark_account, task.get("taskname")):
-            print(f"已删除夸克中转目录 {transit_folder_path(task.get('taskname'))}")
-        if store.paused():
-            print("115 上传被限流，后续跨盘补源已暂停")
-            add_notify(f"《{task.get('taskname')}》115 上传被限流，跨盘补源已暂停\n")
-        done = 0
-        failed = len([item for item in saved if not item.get("quark_fid")])
-        for job in jobs:
-            item = store.get(job.get("id")) or {}
-            if item.get("status") == "done":
-                done += 1
-            elif item.get("status") in ("failed", "cancelled"):
+                job["message"] = "缺少夸克分享文件"
                 failed += 1
-        if done or failed:
-            message = f"跨盘补源结束，成功 {done} 个"
-            if failed:
-                message += f"，失败 {failed} 个"
-            print(message)
-            add_notify(f"《{task.get('taskname')}》{message}\n")
-    except UploadRateLimited:
-        print("115 上传被限流，后续跨盘补源已暂停")
-        add_notify(f"《{task.get('taskname')}》115 上传被限流，跨盘补源已暂停\n")
+            else:
+                job["message"] = "已加入传输队列"
+                queued += 1
+            store.upsert(job)
+        message = f"跨盘补源：已加入传输队列 {queued} 个。运行到此结束，下载和上传在后台继续"
+        if failed:
+            message += f"，有 {failed} 个缺少分享文件"
+        print(message)
+        print("可在「传输任务」查看进度")
+        add_notify(f"《{task.get('taskname')}》已加入传输队列 {queued} 个，下载和上传在后台继续\n")
     except Exception as exc:
         print(f"跨盘补源失败: {exc}")
         add_notify(f"❗《{task.get('taskname')}》跨盘补源失败: {exc}\n")
@@ -8419,6 +8307,14 @@ def main():
     print(f"⏰ 执行时间: {start_time.strftime('%Y-%m-%d %H:%M:%S')}")
     # 读取启动参数
     config_path = sys.argv[1] if len(sys.argv) > 1 else "quark_config.json"
+    try:
+        from app.sdk.cross_fill import configure_store as _configure_cross_fill_store
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app.sdk.cross_fill import configure_store as _configure_cross_fill_store
+    _configure_cross_fill_store(
+        os.path.join(os.path.dirname(os.path.abspath(config_path)) or ".", "cross_fill_jobs.json")
+    )
     # 从环境变量中获取 TASKLIST
     tasklist_from_env = []
     if tasklist_json := os.environ.get("TASKLIST"):

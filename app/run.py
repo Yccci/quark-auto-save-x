@@ -2546,32 +2546,47 @@ def cross_fill_cancel(job_id):
     return jsonify({"success": True, "job": job})
 
 
-def _retry_cross_fill_job(job_id):
-    try:
-        from sdk.cross_fill import cross_fill_settings, delete_empty_transit_folder, execute_job
-        cfg = Config.read_json(CONFIG_PATH)
-        ensure_cross_fill_settings(cfg)
-        cookies = Config.get_cookies(cfg.get("cookie")) or []
-        if cookies is False:
-            cookies = []
-        cookie_115 = str(cfg.get("cookie_115") or "").strip()
-        store = get_store()
-        if not cookies:
-            store.update(job_id, status="failed", cancel=False, message="未配置夸克 Cookie", progress=0)
-            return
-        if not cookie_115:
-            store.update(job_id, status="failed", cancel=False, message="未配置 115 Cookie", progress=0)
-            return
-        account = Quark(cookies[0])
-        job = store.get(job_id) or {"id": job_id}
-        finished = execute_job(job, account, cookie_115, cross_fill_settings(cfg), store)
-        if (finished or {}).get("status") == "done":
-            delete_empty_transit_folder(account, (finished or {}).get("taskname"))
-    except Exception as exc:
-        try:
-            get_store().update(job_id, status="failed", message=str(exc), progress=0)
-        except Exception:
-            logging.exception("跨盘补源重试失败")
+def _cross_fill_interval_seconds():
+    cfg = Config.read_json(CONFIG_PATH)
+    ensure_cross_fill_settings(cfg)
+    from sdk.cross_fill import cross_fill_settings
+    return cross_fill_settings(cfg)["file_interval_seconds"]
+
+
+def _run_one_cross_fill(job):
+    from sdk.cross_fill import cross_fill_settings, delete_empty_transit_folder, execute_job, materialize_share_file
+    cfg = Config.read_json(CONFIG_PATH)
+    ensure_cross_fill_settings(cfg)
+    cookies = Config.get_cookies(cfg.get("cookie")) or []
+    if cookies is False:
+        cookies = []
+    cookie_115 = str(cfg.get("cookie_115") or "").strip()
+    store = get_store()
+    job_id = job.get("id")
+    file_name = job.get("file_name") or job_id
+    if not cookies:
+        store.update(job_id, status="failed", cancel=False, message="未配置夸克 Cookie", progress=0)
+        return
+    if not cookie_115:
+        store.update(job_id, status="failed", cancel=False, message="未配置 115 Cookie", progress=0)
+        return
+    logging.info(f"跨盘补源后台开始: {file_name}")
+    account = Quark(cookies[0])
+    if not job.get("quark_fid"):
+        job = materialize_share_file(account, job, store)
+    if not (job or {}).get("quark_fid"):
+        store.update(job_id, status="failed", message="夸克中转目录里没有找到这个文件", progress=0)
+        logging.info(f"跨盘补源后台结束: {file_name} 未找到中转文件")
+        return
+    finished = execute_job(job, account, cookie_115, cross_fill_settings(cfg), store)
+    if (finished or {}).get("status") == "done":
+        delete_empty_transit_folder(account, (finished or {}).get("taskname"))
+    logging.info(f"跨盘补源后台结束: {file_name} {(finished or {}).get('message') or ''}")
+
+
+def start_cross_fill_worker():
+    from sdk.cross_fill import start_background_worker
+    start_background_worker(_run_one_cross_fill, _cross_fill_interval_seconds)
 
 
 @app.route("/api/cross_fill/jobs/<job_id>/retry", methods=["POST"])
@@ -2586,10 +2601,9 @@ def cross_fill_retry(job_id):
         return jsonify({"success": False, "message": "任务还在进行"})
     if store.paused():
         return jsonify({"success": False, "message": "115 上传限流，暂停结束后再重试"})
-    if not job.get("quark_fid"):
+    if not job.get("quark_fid") and not job.get("share_fid"):
         return jsonify({"success": False, "message": "夸克中转文件已经不在，无法重试"})
-    store.update(job_id, status="queued", cancel=False, message="排队中", progress=0)
-    Thread(target=_retry_cross_fill_job, args=(job_id,), daemon=True).start()
+    store.update(job_id, status="queued", cancel=False, message="已加入传输队列", progress=0)
     return jsonify({"success": True})
 
 
@@ -10509,6 +10523,10 @@ if __name__ == "__main__":
     IS_FLASK_SERVER_PROCESS = True
     init()
     reload_tasks()
+    try:
+        start_cross_fill_worker()
+    except Exception:
+        logging.exception("跨盘补源后台任务启动失败")
     # 在 reload_tasks() 之后重新注册会被清空的后台任务（避免 remove_all_jobs 的影响）
     try:
         restart_calendar_refresh_job()
