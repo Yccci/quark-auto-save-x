@@ -940,16 +940,6 @@ button.btn.btn-outline-primary.pan115-qr-btn {
   border-radius: 8px;
 }
 
-select.form-control.task-provider-select {
-  width: 9rem;
-  max-width: 100%;
-  padding-right: 1.6rem !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23404040' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M3 6l5 5 5-5'/%3E%3C/svg%3E") !important;
-  background-repeat: no-repeat !important;
-  background-position: right 8px center !important;
-  background-size: 12px 12px !important;
-}
-
 select.form-control.task-quality-select {
   width: 100%;
   max-width: 28rem;
