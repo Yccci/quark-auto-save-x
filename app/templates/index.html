@@ -2172,13 +2172,13 @@
 
           <div v-if="activeTab === 'transfers'">
             <div style="height: 20px;"></div>
-            <div class="d-flex align-items-center mb-2">
+            <div class="d-flex align-items-center flex-wrap mb-2">
               <h2 style="font-size: 1.5rem; margin: 0;">传输任务</h2>
-              <div class="ml-auto">
+              <div class="transfer-actions ml-auto">
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="clearFinishedCrossFillJobs">清空已完成</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm ml-1" @click="stopAllCrossFillJobs">全部停止</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm ml-1" @click="startAllCrossFillJobs">全部开始</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm ml-1" @click="loadCrossFillJobs">刷新</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="stopAllCrossFillJobs">全部停止</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="startAllCrossFillJobs">全部开始</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="loadCrossFillJobs">刷新</button>
               </div>
             </div>
             <div class="text-muted mb-2" style="font-size: 0.85rem;">这里只显示跨盘补源。115 任务勾选之后，缺的集会从夸克下载再上传到 115。同一时间只传一个文件，结束后临时文件会删除。</div>
@@ -2193,7 +2193,7 @@
                     <th>状态</th>
                     <th>进度</th>
                     <th>说明</th>
-                    <th></th>
+                    <th class="transfer-actions-cell"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2203,10 +2203,12 @@
                     <td>{{ job.status_text }}</td>
                     <td>{{ job.progress || 0 }}%</td>
                     <td>{{ job.message }}</td>
-                    <td class="text-nowrap">
-                      <button type="button" class="btn btn-outline-danger btn-sm" @click="deleteCrossFillJob(job)">删除</button>
-                      <button type="button" class="btn btn-outline-secondary btn-sm ml-1" :disabled="job.status !== 'queued' && job.status !== 'downloading' && job.status !== 'uploading'" @click="cancelCrossFillJob(job)">停止</button>
-                      <button type="button" class="btn btn-outline-secondary btn-sm ml-1" :disabled="job.status === 'queued' || job.status === 'downloading' || job.status === 'uploading'" @click="retryCrossFillJob(job)">开始</button>
+                    <td class="transfer-actions-cell">
+                      <div class="transfer-actions">
+                        <button type="button" class="btn btn-outline-danger btn-sm" @click="deleteCrossFillJob(job)">删除</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="job.status !== 'queued' && job.status !== 'downloading' && job.status !== 'uploading'" @click="cancelCrossFillJob(job)">停止</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" :disabled="job.status === 'queued' || job.status === 'downloading' || job.status === 'uploading'" @click="retryCrossFillJob(job)">开始</button>
+                      </div>
                     </td>
                   </tr>
                 </tbody>

@@ -1361,6 +1361,36 @@ table.table thead th {
   background-color: #f7f7f9; /* 表头悬停背景色 */
 }
 
+/* 传输任务按钮：覆盖全局正方形/块级按钮，改成横向排列 */
+.transfer-actions {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.transfer-actions .btn {
+  display: inline-flex !important;
+  width: auto !important;
+  height: 28px !important;
+  padding: 0 10px !important;
+  line-height: 1 !important;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.table td.transfer-actions-cell,
+.table th.transfer-actions-cell {
+  width: 1%;
+  max-width: none;
+  height: auto !important;
+  overflow: visible;
+  white-space: nowrap;
+  text-overflow: clip;
+}
+
 /* 表格单元格样式 */
 .table td {
   vertical-align: middle !important; /* 统一使用垂直居中对齐 */
