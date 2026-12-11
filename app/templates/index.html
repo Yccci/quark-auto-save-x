@@ -644,13 +644,13 @@
                 </div>
               </div>
               <div class="col-lg-4 col-md-6 col-12 mb-2 mb-lg-0">
-                <div class="input-group" title="执行周期判断方式：按自选周期执行（自选）使用任务的执行周期和截止日期判断；按任务进度执行（自动）根据任务进度是否100%判断，100%则跳过">
+                <div class="input-group" title="执行周期判断方式：自选使用任务勾选的星期和截止日期；自动根据 TMDB 播出日勾选星期并锁定，节目已完结后不再执行">
                   <div class="input-group-prepend">
                     <span class="input-group-text">执行周期</span>
                   </div>
                   <select v-model="formData.execution_mode" class="form-control" @change="onExecutionModeChange">
                     <option value="manual">按自选周期执行（自选）</option>
-                    <option value="auto">按任务进度执行（自动）</option>
+                    <option value="auto">按播出日执行（自动）</option>
                   </select>
                 </div>
               </div>
@@ -1525,19 +1525,19 @@
                       </div>
                     </div>
                   </div>
-                  <div class="form-group row" title="只在勾选的星期时才运行，对周更的内容非常有用；使用自动模式将按任务进度执行，若任务进度达到100%则跳过，未完成则会在每次定时运行全部任务时尝试执行，查阅Wiki了解详情">
+                  <div class="form-group row" title="只在勾选的星期时才运行。勾选自动后，按这个任务在 TMDB 上的播出日自动勾选星期并锁定；节目已完结后不再执行。取消自动后可以再改星期">
                     <label class="col-sm-2 col-form-label">执行周期</label>
                     <div class="col-sm-10 col-form-label">
                       <div class="form-check form-check-inline" title="也可用作任务总开关">
-                        <input class="form-check-input" type="checkbox" :checked="task.runweek.length === 7" @change="toggleAllWeekdays(task)" :indeterminate.prop="task.runweek.length > 0 && task.runweek.length < 7" :disabled="(task.execution_mode || formData.execution_mode || 'manual') === 'auto'">
-                        <label class="form-check-label" :class="{'text-muted': (task.execution_mode || formData.execution_mode || 'manual') === 'auto'}">全选</label>
+                        <input class="form-check-input" type="checkbox" :checked="task.runweek.length === 7" @change="toggleAllWeekdays(task)" :indeterminate.prop="task.runweek.length > 0 && task.runweek.length < 7" :disabled="(task.execution_mode || formData.execution_mode || 'auto') === 'auto'">
+                        <label class="form-check-label" :class="{'text-muted': (task.execution_mode || formData.execution_mode || 'auto') === 'auto'}">全选</label>
                       </div>
                       <div class="form-check form-check-inline" v-for="(day, index) in weekdays" :key="index">
-                        <input class="form-check-input" type="checkbox" v-model="task.runweek" :value="index+1" :disabled="(task.execution_mode || formData.execution_mode || 'manual') === 'auto'">
-                        <label class="form-check-label" :class="{'text-muted': (task.execution_mode || formData.execution_mode || 'manual') === 'auto'}" v-html="day"></label>
+                        <input class="form-check-input" type="checkbox" v-model="task.runweek" :value="index+1" :disabled="(task.execution_mode || formData.execution_mode || 'auto') === 'auto'">
+                        <label class="form-check-label" :class="{'text-muted': (task.execution_mode || formData.execution_mode || 'auto') === 'auto'}" v-html="day"></label>
                       </div>
                       <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="checkbox" :checked="(task.execution_mode || formData.execution_mode || 'manual') === 'auto'" @change="task.execution_mode = $event.target.checked ? 'auto' : 'manual'">
+                        <input class="form-check-input" type="checkbox" :checked="(task.execution_mode || formData.execution_mode || 'auto') === 'auto'" @change="setTaskExecutionMode(task, $event.target.checked)">
                         <label class="form-check-label">自动</label>
                       </div>
                     </div>
@@ -2980,19 +2980,19 @@
                   </div>
                 </div>
               </div>
-              <div class="form-group row" title="只在勾选的星期时才运行，对周更的内容非常有用；使用自动模式将按任务进度执行，若任务进度达到100%则跳过，未完成则会在每次定时运行全部任务时尝试执行，查阅Wiki了解详情">
+              <div class="form-group row" title="只在勾选的星期时才运行。勾选自动后，按这个任务在 TMDB 上的播出日自动勾选星期并锁定；节目已完结后不再执行。取消自动后可以再改星期">
                 <label class="col-sm-2 col-form-label">执行周期</label>
                 <div class="col-sm-10 col-form-label">
                   <div class="form-check form-check-inline" title="也可用作任务总开关">
-                    <input class="form-check-input" type="checkbox" :checked="createTask.taskData.runweek.length === 7" @change="toggleAllWeekdays(createTask.taskData)" :indeterminate.prop="createTask.taskData.runweek.length > 0 && createTask.taskData.runweek.length < 7" :disabled="(createTask.taskData.execution_mode || formData.execution_mode || 'manual') === 'auto'">
-                    <label class="form-check-label" :class="{'text-muted': (createTask.taskData.execution_mode || formData.execution_mode || 'manual') === 'auto'}">全选</label>
+                    <input class="form-check-input" type="checkbox" :checked="createTask.taskData.runweek.length === 7" @change="toggleAllWeekdays(createTask.taskData)" :indeterminate.prop="createTask.taskData.runweek.length > 0 && createTask.taskData.runweek.length < 7" :disabled="(createTask.taskData.execution_mode || formData.execution_mode || 'auto') === 'auto'">
+                    <label class="form-check-label" :class="{'text-muted': (createTask.taskData.execution_mode || formData.execution_mode || 'auto') === 'auto'}">全选</label>
                   </div>
                   <div class="form-check form-check-inline" v-for="(day, index) in weekdays" :key="index">
-                    <input class="form-check-input" type="checkbox" v-model="createTask.taskData.runweek" :value="index+1" :disabled="(createTask.taskData.execution_mode || formData.execution_mode || 'manual') === 'auto'">
-                    <label class="form-check-label" :class="{'text-muted': (createTask.taskData.execution_mode || formData.execution_mode || 'manual') === 'auto'}" v-html="day"></label>
+                    <input class="form-check-input" type="checkbox" v-model="createTask.taskData.runweek" :value="index+1" :disabled="(createTask.taskData.execution_mode || formData.execution_mode || 'auto') === 'auto'">
+                    <label class="form-check-label" :class="{'text-muted': (createTask.taskData.execution_mode || formData.execution_mode || 'auto') === 'auto'}" v-html="day"></label>
                   </div>
                   <div class="form-check form-check-inline">
-                    <input class="form-check-input" type="checkbox" :checked="(createTask.taskData.execution_mode || formData.execution_mode || 'manual') === 'auto'" @change="createTask.taskData.execution_mode = $event.target.checked ? 'auto' : 'manual'">
+                    <input class="form-check-input" type="checkbox" :checked="(createTask.taskData.execution_mode || formData.execution_mode || 'auto') === 'auto'" @change="setTaskExecutionMode(createTask.taskData, $event.target.checked)">
                     <label class="form-check-label">自动</label>
                   </div>
                 </div>
@@ -4514,6 +4514,12 @@
           }
         },
         // 任务筛选变化时重建月视图
+        'calendar.episodes': function() {
+          this.syncAllAutoRunweeks();
+        },
+        'calendar.tasks': function() {
+          this.syncAllAutoRunweeks();
+        },
         'calendar.taskFilter': function(newVal, oldVal) {
           if (this.calendar.viewMode === 'month') {
             this.initializeCalendarDates();
@@ -9501,7 +9507,7 @@
                 }
                 // 确保execution_mode有默认值
                 if (!task.hasOwnProperty('execution_mode')) {
-                  task.execution_mode = config_data.execution_mode || 'manual';
+                  task.execution_mode = config_data.execution_mode || 'auto';
                 }
                 
                 // 格式化已有的警告信息
@@ -9727,7 +9733,7 @@
               }
               // 确保execution_mode有默认值
               if (!config_data.execution_mode) {
-                config_data.execution_mode = 'manual';
+                config_data.execution_mode = 'auto';
               }
               // 后端加载配置属于系统性赋值，不应触发未保存提示
               this.suppressConfigModifiedOnce = true;
@@ -11793,6 +11799,79 @@
               }
             });
           }
+          this.syncAllAutoRunweeks();
+        },
+        setTaskExecutionMode(task, checked) {
+          if (!task) return;
+          this.$set(task, 'execution_mode', checked ? 'auto' : 'manual');
+          if (checked) this.applyAutoRunweek(task);
+        },
+        inferWeekdaysFromDates(dates) {
+          const days = [];
+          (dates || []).forEach(value => {
+            const text = String(value || '').trim().slice(0, 10);
+            const parts = text.split('-').map(Number);
+            if (parts.length !== 3 || parts.some(n => Number.isNaN(n))) return;
+            const date = new Date(parts[0], parts[1] - 1, parts[2]);
+            if (Number.isNaN(date.getTime())) return;
+            const weekday = date.getDay() === 0 ? 7 : date.getDay();
+            days.push(weekday);
+          });
+          if (!days.length) return null;
+          const unique = Array.from(new Set(days)).sort((a, b) => a - b);
+          if (unique.length >= 5) return [1, 2, 3, 4, 5, 6, 7];
+          return unique;
+        },
+        inferTaskAirWeekdays(task) {
+          try {
+            const name = task && (task.taskname || task.task_name);
+            const calendarTask = this.getCalendarTaskByName(name);
+            if (!calendarTask || !this.calendar || !Array.isArray(this.calendar.episodes)) return null;
+            const tmdbId = calendarTask.match_tmdb_id
+              || (calendarTask.match && calendarTask.match.tmdb_id)
+              || calendarTask.tmdb_id;
+            const season = calendarTask.matched_latest_season_number;
+            if (!tmdbId || season == null || Number(season) <= 0) return null;
+            const episodes = this.calendar.episodes.filter(episode => {
+              if (!episode) return false;
+              return Number(episode.tmdb_id) === Number(tmdbId)
+                && Number(episode.season_number) === Number(season);
+            });
+            episodes.sort((a, b) => Number(b.episode_number || 0) - Number(a.episode_number || 0));
+            const dates = episodes.slice(0, 8).map(episode => episode.air_date_local || episode.air_date).filter(Boolean);
+            return this.inferWeekdaysFromDates(dates);
+          } catch (e) {
+            return null;
+          }
+        },
+        applyAutoRunweek(task) {
+          const mode = (task && (task.execution_mode || (this.formData && this.formData.execution_mode))) || 'auto';
+          if (!task || mode !== 'auto') return;
+          const days = this.inferTaskAirWeekdays(task);
+          if (!days || !days.length) return;
+          const current = (task.runweek || []).map(Number).slice().sort((a, b) => a - b).join(',');
+          const next = days.slice().sort((a, b) => a - b).join(',');
+          if (current === next) return;
+          this.$set(task, 'runweek', days);
+        },
+        syncAllAutoRunweeks() {
+          const tasks = (this.formData && this.formData.tasklist) || [];
+          if (!tasks.length) return;
+          this.suppressConfigModifiedOnce = true;
+          let changed = false;
+          tasks.forEach(task => {
+            const before = (task.runweek || []).join(',');
+            this.applyAutoRunweek(task);
+            if ((task.runweek || []).join(',') !== before) changed = true;
+          });
+          if (!changed) {
+            this.suppressConfigModifiedOnce = false;
+            return;
+          }
+          this.$nextTick(() => {
+            this.configModified = false;
+            this.suppressConfigModifiedOnce = false;
+          });
         },
         getSuggestionSize(suggestion) {
           if (!suggestion) return 0;
@@ -17670,7 +17749,7 @@
             // 使用 newTask 的完整结构初始化，再由智能填充覆盖
             this.createTask.taskData = { ...this.newTask };
             // 应用系统配置的执行周期默认选项
-            this.createTask.taskData.execution_mode = this.formData.execution_mode || 'manual';
+            this.createTask.taskData.execution_mode = this.formData.execution_mode || 'auto';
 
             // 存储影视作品数据，并提取年份信息
             const movieData = { ...item };
@@ -17704,7 +17783,7 @@
             
             // 重置任务数据为默认值，使用 newTask 的完整结构
             this.createTask.taskData = { ...this.newTask };
-            this.createTask.taskData.execution_mode = this.formData.execution_mode || 'manual';
+            this.createTask.taskData.execution_mode = this.formData.execution_mode || 'auto';
             let lastTask = null;
             if (this.formData.tasklist && this.formData.tasklist.length > 0) {
               lastTask = this.getLastTaskByCurrentFilter();
@@ -17782,7 +17861,7 @@
             this.createTask.taskData.use_episode_naming = task.use_episode_naming || false;
             // 确保execution_mode有默认值
             if (!this.createTask.taskData.execution_mode) {
-              this.createTask.taskData.execution_mode = this.formData.execution_mode || 'manual';
+              this.createTask.taskData.execution_mode = this.formData.execution_mode || 'auto';
             }
             // 确保自动解压设置：空值显示为继承全局
             if (this.createTask.taskData.auto_extract_archive === undefined || this.createTask.taskData.auto_extract_archive === null) {

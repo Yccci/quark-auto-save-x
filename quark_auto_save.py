@@ -5679,18 +5679,19 @@ def _115_request_limits():
     return max(0.05, min(2.0, rate)), max(0, min(3600, cache_ttl))
 
 
+def _auto_schedule_allows(task):
+    from app.sdk.air_schedule import auto_schedule_allows
+    return auto_schedule_allows(task)
+
+
 def _task_in_schedule(task, ignore_execution_rules=False):
     if ignore_execution_rules:
         return True, ""
-    execution_mode = task.get("execution_mode") or (CONFIG_DATA or {}).get("execution_mode", "manual")
+    execution_mode = task.get("execution_mode") or (CONFIG_DATA or {}).get("execution_mode", "auto")
     if execution_mode == "auto":
         try:
-            task_name = task.get("taskname") or task.get("task_name") or ""
-            metrics = CalendarDB().get_task_metrics(task_name) if task_name else None
-            if metrics and metrics.get("progress_pct") is not None and int(metrics.get("progress_pct") or 0) >= 100:
-                return False, f"任务进度已达 {int(metrics.get('progress_pct') or 0)}%，跳过"
-            if metrics and metrics.get("progress_pct") is not None:
-                return True, ""
+            decision = _auto_schedule_allows(task)
+            return bool(decision.get("run")), decision.get("reason") or ""
         except Exception:
             pass
     enddate = task.get("enddate")
@@ -6687,31 +6688,16 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
         if ignore_execution_rules:
             return True
         # 获取任务的执行周期模式，优先使用任务自身的execution_mode，否则使用系统配置的execution_mode
-        execution_mode = task.get("execution_mode") or CONFIG_DATA.get("execution_mode", "manual")
-        
-        # 按任务进度执行（自动）
+        execution_mode = task.get("execution_mode") or CONFIG_DATA.get("execution_mode", "auto")
+
         if execution_mode == "auto":
             try:
-                # 从task_metrics表获取任务进度
-                cal_db = CalendarDB()
-                task_name = task.get("taskname") or task.get("task_name") or ""
-                if task_name:
-                    metrics = cal_db.get_task_metrics(task_name)
-                    if metrics and metrics.get("progress_pct") is not None:
-                        progress_pct = int(metrics.get("progress_pct", 0))
-                        # 如果任务进度100%，则跳过
-                        if progress_pct >= 100:
-                            return False
-                        # 如果任务进度不是100%，则需要运行
-                        return True
-                    else:
-                        # 没有任务进度数据，退回按自选周期执行的逻辑
-                        execution_mode = "manual"
-            except Exception as e:
-                # 获取任务进度失败，退回按自选周期执行的逻辑
+                decision = _auto_schedule_allows(task)
+                return bool(decision.get("run"))
+            except Exception:
                 execution_mode = "manual"
-        
-        # 按自选周期执行（自选）- 原有逻辑
+
+        # 按自选周期执行（自选）
         if execution_mode == "manual":
             return (
                 not task.get("enddate")
@@ -6767,73 +6753,31 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
             if task.get("update_subdir"):
                 print(f"更新目录: {task['update_subdir']}")
             # 获取任务的执行周期模式，优先使用任务自身的execution_mode，否则使用系统配置的execution_mode
-            execution_mode = task.get("execution_mode") or CONFIG_DATA.get("execution_mode", "manual")
-        
-            # 根据执行周期模式显示日志
+            execution_mode = task.get("execution_mode") or CONFIG_DATA.get("execution_mode", "auto")
+            auto_decision = None
             if execution_mode == "auto":
-                # 按任务进度执行（自动）
                 try:
-                    # 检查是否有任务进度数据
-                    cal_db = CalendarDB()
-                    task_name = task.get("taskname") or task.get("task_name") or ""
-                    if task_name:
-                        metrics = cal_db.get_task_metrics(task_name)
-                        if metrics and metrics.get("progress_pct") is not None:
-                            # 有任务进度数据，显示自动模式
-                            print(f"执行周期: 自动")
-                        else:
-                            # 没有任务进度数据，退回按自选周期执行，显示自选周期信息
-                            if task.get("runweek") or task.get("enddate"):
-                                print(
-                                    f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')} (自动模式，无进度数据，退回自选周期)"
-                                )
-                            else:
-                                print(f"执行周期: 自动 (无进度数据，退回自选周期)")
-                    else:
-                        # 没有任务名称，退回按自选周期执行
-                        if task.get("runweek") or task.get("enddate"):
-                            print(
-                                f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')} (自动模式，无任务名称，退回自选周期)"
-                            )
-                        else:
-                            print(f"执行周期: 自动 (无任务名称，退回自选周期)")
+                    auto_decision = _auto_schedule_allows(task)
                 except Exception:
-                    # 获取任务进度失败，退回按自选周期执行
-                    if task.get("runweek") or task.get("enddate"):
-                        print(
-                            f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')} (自动模式，获取进度失败，退回自选周期)"
-                        )
-                    else:
-                        print(f"执行周期: 自动 (获取进度失败，退回自选周期)")
-            else:
-                # 按自选周期执行（自选）- 原有逻辑
-                if task.get("runweek") or task.get("enddate"):
-                    print(
-                        f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')}"
-                    )
+                    auto_decision = None
+                if auto_decision and auto_decision.get("ended"):
+                    print("执行周期: 自动（节目已完结）")
+                elif auto_decision and auto_decision.get("weekdays"):
+                    print(f"执行周期: 自动 WK{auto_decision.get('weekdays')}")
+                else:
+                    print(f"执行周期: 自动（未推算出播出日，沿用已选星期） WK{task.get('runweek', [])}")
+            elif task.get("runweek") or task.get("enddate"):
+                print(
+                    f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')}"
+                )
         
             print()
             # 判断任务周期
             if not is_time(task):
-                if execution_mode == "auto":
-                    # 按任务进度执行时的跳过提示
-                    try:
-                        cal_db = CalendarDB()
-                        task_name = task.get("taskname") or task.get("task_name") or ""
-                        if task_name:
-                            metrics = cal_db.get_task_metrics(task_name)
-                            if metrics and metrics.get("progress_pct") is not None:
-                                progress_pct = int(metrics.get("progress_pct", 0))
-                                print(f"任务进度已达 {progress_pct}%，跳过")
-                            else:
-                                print(f"任务不在执行周期内，跳过")
-                        else:
-                            print(f"任务不在执行周期内，跳过")
-                    except Exception:
-                        print(f"任务不在执行周期内，跳过")
+                if auto_decision and auto_decision.get("reason"):
+                    print(auto_decision.get("reason"))
                 else:
-                    # 按自选周期执行时的跳过提示（原有逻辑）
-                    print(f"任务不在执行周期内，跳过")
+                    print("任务不在执行周期内，跳过")
             else:
                 # 保存之前的通知信息
                 global NOTIFYS

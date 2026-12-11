@@ -5486,9 +5486,15 @@ def init():
     if "crontab_delay" not in config_data:
         config_data["crontab_delay"] = 0
     
-    # 默认执行周期模式设置
-    if "execution_mode" not in config_data:
-        config_data["execution_mode"] = "manual"
+    # 默认执行周期改为自动，并一次性把已有任务切过去。之后再改回自选会保留。
+    if not config_data.get("execution_auto_default_applied"):
+        config_data["execution_mode"] = "auto"
+        for task in config_data.get("tasklist") or []:
+            if isinstance(task, dict):
+                task["execution_mode"] = "auto"
+        config_data["execution_auto_default_applied"] = True
+    elif "execution_mode" not in config_data:
+        config_data["execution_mode"] = "auto"
 
     # 初始化追剧日历时区模式（原始时区 / 本地时区）
     if "calendar_timezone_mode" not in config_data:
