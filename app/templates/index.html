@@ -1462,7 +1462,7 @@
                           </select>
                           <button class="btn btn-outline-secondary" type="button" @click="fileSelect.selectDir=true;fileSelect.previewRegex=true;fileSelect.sortBy='file_name_re';fileSelect.sortOrder='desc';showShareSelect(task.__originalIndex !== undefined ? task.__originalIndex : index)" :title="'预览' + namingModeLabel(task) + '效果'"><i class="bi bi-eye"></i></button>
                         </div>
-                        <input v-if="task.use_tmdb_naming" type="text" class="form-control" value="片名 (年份) - SxxExx" readonly title="电影为「片名 (年份)」，剧集为「片名 (年份) - S01E02」。集数从文件名识别，识别不出则保留原名">
+                        <input v-if="task.use_tmdb_naming" type="text" class="form-control" value="片名 (年份) - SxxExx" readonly title="电影为「片名 (年份)」，剧集为「片名 (年份) - S01E02」。多季会再放进 Season 01 这样的文件夹。识别不出则保留原名">
                         <input v-else type="text" name="pattern[]" class="form-control" v-model="task.pattern" :placeholder="task.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}' : (task.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]' : '匹配表达式')"  list="magicRegex" @input="detectNamingMode(task); onPatternChange(task.__originalIndex !== undefined ? task.__originalIndex : index, task)">
                         <input v-if="!task.use_sequence_naming && !task.use_episode_naming && !task.use_tmdb_naming" type="text" name="replace[]" class="form-control" v-model="task.replace" placeholder="替换表达式">
                         <div class="input-group-append" title="保存时只比较文件名的部分，01.mp4和01.mkv视同为同一文件，不重复转存">
@@ -3128,7 +3128,7 @@
                       </select>
                       <button class="btn btn-outline-secondary" type="button" @click="fileSelect.selectDir=true;fileSelect.previewRegex=true;fileSelect.sortBy='file_name_re';fileSelect.sortOrder='desc';showShareSelect(-1)" :title="'预览' + namingModeLabel(createTask.taskData) + '效果'"><i class="bi bi-eye"></i></button>
                     </div>
-                    <input v-if="createTask.taskData.use_tmdb_naming" type="text" class="form-control" value="片名 (年份) - SxxExx" readonly title="电影为「片名 (年份)」，剧集为「片名 (年份) - S01E02」。集数从文件名识别，识别不出则保留原名">
+                    <input v-if="createTask.taskData.use_tmdb_naming" type="text" class="form-control" value="片名 (年份) - SxxExx" readonly title="电影为「片名 (年份)」，剧集为「片名 (年份) - S01E02」。多季会再放进 Season 01 这样的文件夹。识别不出则保留原名">
                     <input v-else type="text" name="pattern[]" class="form-control" v-model="createTask.taskData.pattern" :placeholder="createTask.taskData.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}' : (createTask.taskData.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]' : '匹配表达式')"  list="magicRegex" @input="detectNamingMode(createTask.taskData); onPatternChange(-1, createTask.taskData)">
                     <input v-if="!createTask.taskData.use_sequence_naming && !createTask.taskData.use_episode_naming && !createTask.taskData.use_tmdb_naming" type="text" name="replace[]" class="form-control" v-model="createTask.taskData.replace" placeholder="替换表达式">
                     <div class="input-group-append" title="保存时只比较文件名的部分，01.mp4和01.mkv视同为同一文件，不重复转存">

@@ -489,6 +489,29 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(issue, "")
         self.assertEqual(renamed, "庆余年 (2019) - S01E02.mkv")
 
+    def test_multi_season_show_gets_a_season_folder(self):
+        from app.sdk.tmdb_naming import (
+            season_folder_name,
+            season_of_file,
+            show_uses_season_folders,
+            tmdb_name_season_folder,
+        )
+
+        multi = {"media_type": "tv", "episode_counts": {"1": 10, "2": 8}}
+        single = {"media_type": "tv", "episode_counts": {"1": 10}}
+        movie = {"media_type": "movie", "episode_counts": {}}
+        self.assertTrue(show_uses_season_folders(multi))
+        self.assertFalse(show_uses_season_folders(single))
+        self.assertTrue(show_uses_season_folders(single, [1, 2]))
+        self.assertFalse(show_uses_season_folders(movie, [1, 2]))
+        self.assertTrue(show_uses_season_folders(None, [1, 2]))
+        self.assertFalse(show_uses_season_folders(None, [1]))
+        self.assertEqual(season_of_file("02.mkv", "第二季"), 2)
+        self.assertEqual(season_of_file("剧.S01E03.mkv"), 1)
+        self.assertEqual(tmdb_name_season_folder("庆余年 (2019) - S02E03.mkv", True), "Season 02")
+        self.assertEqual(tmdb_name_season_folder("庆余年 (2019) - S02E03.mkv", False), "")
+        self.assertEqual(season_folder_name(2), "Season 02")
+
     def test_upload_payload_can_be_built(self):
         packed = make_upload_payload({
             "userid": 1,

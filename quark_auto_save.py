@@ -4363,44 +4363,119 @@ class Quark:
             return False, []
         if task.get("filterwords"):
             dir_file_list = advanced_filter_files(dir_file_list, task["filterwords"])
-        existing_names = [item.get("file_name") for item in dir_file_list if item.get("file_name")]
-        renamed_pairs = []
-        for dir_file in dir_file_list:
-            if dir_file.get("dir"):
-                continue
+        from app.sdk.tmdb_naming import season_folder_name, season_of_file, show_uses_season_folders, tmdb_name_season_folder
+
+        files = [item for item in dir_file_list if isinstance(item, dict) and not item.get("dir")]
+        prepared = []
+        seasons = []
+        for dir_file in files:
             new_name, issue = build_tmdb_filename(dir_file.get("file_name") or "", meta)
-            if issue or not new_name:
-                if issue:
-                    print(f"TMDB自动命名保留原名: {dir_file.get('file_name')}（{issue}）")
-                continue
-            new_name = apply_subtitle_naming_rule(new_name, task)
-            if new_name == dir_file.get("file_name"):
-                continue
-            if task.get("ignore_extension", False):
-                new_base = os.path.splitext(new_name)[0]
-                conflict = any(os.path.splitext(name)[0] == new_base for name in existing_names if name != dir_file.get("file_name"))
+            if new_name and not issue:
+                new_name = apply_subtitle_naming_rule(new_name, task)
             else:
-                conflict = new_name in existing_names and new_name != dir_file.get("file_name")
-            if conflict:
-                print(f"TMDB自动命名跳过: {dir_file.get('file_name')} → {new_name} 已存在同名文件")
-                continue
-            renamed_pairs.append((dir_file, new_name))
-            existing_names.append(new_name)
+                new_name = ""
+            season = season_of_file(new_name or dir_file.get("file_name") or "")
+            if season is not None and season >= 1:
+                seasons.append(season)
+            prepared.append((dir_file, new_name, issue))
+        use_folders = show_uses_season_folders(meta, seasons)
+        if use_folders:
+            print("多季剧集按 Season 01、Season 02 这样的文件夹分开存放")
+        folder_fids = {}
+        folder_names = {}
+        root_names = [item.get("file_name") for item in files if item.get("file_name")]
+
+        def destination_names(folder):
+            if folder in folder_names:
+                return folder_fids.get(folder), folder_names[folder]
+            if not folder:
+                names = [item.get("file_name") for item in files if item.get("file_name")]
+                folder_names[folder] = names
+                return self.savepath_fid.get(savepath), names
+            dest_path = re.sub(r"/{2,}", "/", f"{savepath}/{folder}")
+            try:
+                fid = self._ensure_quark_save_fid(dest_path)
+            except Exception as exc:
+                print(f"创建季目录失败 {folder}: {exc}")
+                folder_names[folder] = None
+                return None, None
+            listing = self.ls_dir(fid)
+            names = []
+            if isinstance(listing, list):
+                names = [item.get("file_name") for item in listing if isinstance(item, dict) and not item.get("dir") and item.get("file_name")]
+            folder_fids[folder] = fid
+            folder_names[folder] = names
+            return fid, names
 
         rename_logs = []
         is_rename_count = 0
-        for dir_file, save_name in renamed_pairs:
+        for dir_file, new_name, issue in prepared:
+            original_name = dir_file.get("file_name") or ""
+            if issue or not new_name:
+                if issue:
+                    print(f"TMDB自动命名保留原名: {original_name}（{issue}）")
+                target_name = original_name
+            else:
+                target_name = new_name
+            folder = tmdb_name_season_folder(target_name, use_folders)
+            if use_folders and not folder:
+                season = season_of_file(original_name)
+                if season is not None:
+                    folder = season_folder_name(season)
+            if target_name == original_name and not folder:
+                continue
+            if target_name != original_name and target_name in root_names:
+                print(f"TMDB自动命名跳过: {original_name} → {target_name} 已存在同名文件")
+                continue
+            dest_fid, dest_names = destination_names(folder)
+            if dest_names is None:
+                rename_logs.append(f"重命名: {original_name} → {folder}/{target_name} 失败，季目录没有创建")
+                continue
+            same_place = not folder
+            if task.get("ignore_extension", False):
+                target_base = os.path.splitext(target_name)[0]
+                conflict = any(
+                    os.path.splitext(name)[0] == target_base and name != original_name
+                    for name in dest_names
+                )
+            else:
+                conflict = target_name in dest_names and not (same_place and target_name == original_name)
+            if conflict:
+                print(f"TMDB自动命名跳过: {original_name} → {folder + '/' if folder else ''}{target_name} 已存在同名文件")
+                continue
+            current_name = original_name
+            if target_name != original_name:
+                try:
+                    rename_return = self.rename(dir_file["fid"], target_name)
+                    if isinstance(rename_return, dict) and rename_return.get("code") == 0:
+                        current_name = target_name
+                        is_rename_count += 1
+                        self.update_transfer_record(task=task, file_info=dir_file, renamed_to=target_name)
+                        root_names.append(target_name)
+                        if same_place:
+                            rename_logs.append(f"重命名: {original_name} → {target_name}")
+                            dest_names.append(target_name)
+                    else:
+                        error_msg = rename_return.get("message", "未知错误") if isinstance(rename_return, dict) else "未知错误"
+                        rename_logs.append(f"重命名: {original_name} → {target_name} 失败，{error_msg}")
+                        continue
+                except Exception as e:
+                    rename_logs.append(f"重命名出错: {original_name} → {target_name}，错误: {str(e)}")
+                    continue
+            if not folder:
+                continue
             try:
-                rename_return = self.rename(dir_file["fid"], save_name)
-                if isinstance(rename_return, dict) and rename_return.get("code") == 0:
-                    rename_logs.append(f"重命名: {dir_file['file_name']} → {save_name}")
+                move_return = self.move([dir_file["fid"]], dest_fid)
+                if isinstance(move_return, dict) and move_return.get("code") == 0:
+                    shown = f"{folder}/{current_name}"
+                    rename_logs.append(f"重命名: {original_name} → {shown}")
                     is_rename_count += 1
-                    self.update_transfer_record(task=task, file_info=dir_file, renamed_to=save_name)
+                    dest_names.append(current_name)
                 else:
-                    error_msg = rename_return.get("message", "未知错误") if isinstance(rename_return, dict) else "未知错误"
-                    rename_logs.append(f"重命名: {dir_file['file_name']} → {save_name} 失败，{error_msg}")
+                    error_msg = move_return.get("message", "未知错误") if isinstance(move_return, dict) else "未知错误"
+                    rename_logs.append(f"移动到 {folder} 失败: {current_name}，{error_msg}")
             except Exception as e:
-                rename_logs.append(f"重命名出错: {dir_file['file_name']} → {save_name}，错误: {str(e)}")
+                rename_logs.append(f"移动到 {folder} 出错: {current_name}，错误: {str(e)}")
         return is_rename_count > 0, rename_logs
 
     def do_rename_task(self, task, subdir_path=""):
@@ -6052,7 +6127,17 @@ def _quality_text(task):
     return _QUALITY_PRIORITY_LABELS.get(priority, priority)
 
 
-def _cross_fill_upload_name(task, filename, context=""):
+def _join_save_dir(savepath, folder):
+    base = str(savepath or "").strip().strip("/")
+    folder = str(folder or "").strip().strip("/")
+    if not folder:
+        return base
+    if not base:
+        return folder
+    return f"{base}/{folder}"
+
+
+def _cross_fill_upload_name(task, filename, context="", meta=None, meta_ready=False):
     """勾了 TMDB 自动命名时，上传到 115 用「片名 (年份) - S01E02」。识别不出就保留原名。"""
     if not isinstance(task, dict) or not task.get("use_tmdb_naming"):
         return filename
@@ -6063,9 +6148,13 @@ def _cross_fill_upload_name(task, filename, context=""):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from app.sdk.pan115_share import is_subtitle_file, parse_season_episode, subtitle_language_tag
         from app.sdk.tmdb_naming import build_tmdb_filename, resolve_tmdb_naming_meta
-    meta, issue = resolve_tmdb_naming_meta(task, CONFIG_DATA)
+    if not meta_ready:
+        meta, issue = resolve_tmdb_naming_meta(task, CONFIG_DATA)
+    else:
+        issue = ""
     if not meta:
-        print(f"TMDB自动命名保留原名: {filename}（{issue or '未匹配到 TMDB'}）")
+        if not meta_ready:
+            print(f"TMDB自动命名保留原名: {filename}（{issue or '未匹配到 TMDB'}）")
         return filename
     season, episode = parse_season_episode(filename, context)
     probe = filename
@@ -6184,8 +6273,14 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             skipped = before - len(candidates)
             if skipped:
                 print(f"按 TMDB 集数跳过 {skipped} 个文件")
+        naming_meta = None
         if task.get("use_tmdb_naming"):
-            print("命名规则: TMDB自动命名")
+            from app.sdk.tmdb_naming import resolve_tmdb_naming_meta
+            naming_meta, naming_issue = resolve_tmdb_naming_meta(task, CONFIG_DATA)
+            if naming_meta:
+                print("命名规则: TMDB自动命名")
+            else:
+                print(f"TMDB自动命名保留原名（{naming_issue or '未匹配到 TMDB'}）")
         videos = []
         subtitles = []
         for item in candidates:
@@ -6219,18 +6314,41 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             return
         picked = _join_log_names([item.get("file_name") for item in chosen], 12)
         print(f"跨盘补源：本轮选中 {len(chosen)} 个。文件名：{picked}")
+        from app.sdk.tmdb_naming import season_folder_name, season_of_file, show_uses_season_folders, tmdb_name_season_folder
+        use_folders = bool(task.get("use_tmdb_naming")) and show_uses_season_folders(naming_meta, [
+            season_of_file(item.get("file_name") or "", item.get("context_name") or "")
+            for item in chosen
+        ])
+        if use_folders:
+            print("多季剧集按 Season 01、Season 02 这样的文件夹分开存放")
+        season_cids = {"": dest_cid}
         queued = 0
         failed = 0
         for item in chosen:
             upload_name = _cross_fill_upload_name(
-                task, item.get("file_name") or "", item.get("context_name") or ""
+                task,
+                item.get("file_name") or "",
+                item.get("context_name") or "",
+                naming_meta,
+                True,
             )
+            folder = tmdb_name_season_folder(upload_name, use_folders)
+            if use_folders and not folder:
+                season = season_of_file(item.get("file_name") or "", item.get("context_name") or "")
+                if season is not None:
+                    folder = season_folder_name(season)
+            target_cid = season_cids.get(folder)
+            if target_cid is None:
+                target_cid = ensure_115_save_dir(cookie, _join_save_dir(task.get("savepath") or "", folder), rate)
+                season_cids[folder] = target_cid
+                if folder:
+                    print(f"季目录: {folder}")
             job = new_job(
                 task.get("taskname"),
                 upload_name,
                 item.get("size"),
                 "",
-                dest_cid,
+                target_cid,
                 task.get("savepath") or "",
                 source_name=item.get("file_name") or "",
                 pwd_id=item.get("pwd_id") or "",
@@ -6409,6 +6527,16 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
                 add_notify(f"《{task.get('taskname')}》{message}\n")
                 fill_from_quark()
                 continue
+            from app.sdk.tmdb_naming import resolve_tmdb_naming_meta, season_folder_name, season_of_file, show_uses_season_folders
+            naming_meta = None
+            if task.get("use_tmdb_naming"):
+                naming_meta, _naming_issue = resolve_tmdb_naming_meta(task, CONFIG_DATA)
+            use_folders = task.get("use_tmdb_naming") and show_uses_season_folders(naming_meta, [
+                season_of_file(item.get("file_name") or "", item.get("context_name") or "")
+                for item in chosen
+            ])
+            if use_folders:
+                print("多季剧集按 Season 01、Season 02 这样的文件夹分开存放")
             grouped = {}
             order = []
             for item in chosen:
@@ -6416,16 +6544,28 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
                 fid = str(item.get("fid") or "")
                 if not url or not fid:
                     continue
-                if url not in grouped:
-                    grouped[url] = []
-                    order.append(url)
-                grouped[url].append(fid)
+                folder = ""
+                if use_folders:
+                    season = season_of_file(item.get("file_name") or "", item.get("context_name") or "")
+                    if season is not None:
+                        folder = season_folder_name(season)
+                key = (url, folder)
+                if key not in grouped:
+                    grouped[key] = []
+                    order.append(key)
+                grouped[key].append(fid)
             received = 0
             duplicated = 0
             errors = []
-            for url in order:
+            season_cids = {"": dest_cid}
+            for url, folder in order:
                 try:
-                    result = receive_115_share(cookie, url, dest_cid, grouped[url], rate)
+                    target_cid = season_cids.get(folder)
+                    if target_cid is None:
+                        target_cid = ensure_115_save_dir(cookie, _join_save_dir(task.get("savepath") or "", folder), rate)
+                        season_cids[folder] = target_cid
+                        print(f"季目录: {folder}")
+                    result = receive_115_share(cookie, url, target_cid, grouped[(url, folder)], rate)
                     received += int(result.get("received") or 0)
                     duplicated += int(result.get("duplicated") or 0)
                 except Exception as exc:

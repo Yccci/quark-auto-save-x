@@ -389,6 +389,64 @@ def extract_folder_season(filename: str) -> Optional[int]:
     return None
 
 
+def regular_season_numbers(meta: Optional[dict]):
+    """TMDB 里有集数的正季。第 0 季是特别篇，不拿来判断是不是多季。"""
+    seasons = set()
+    counts = (meta or {}).get("episode_counts") or {}
+    if not isinstance(counts, dict):
+        return seasons
+    for key, count in counts.items():
+        try:
+            number = int(key)
+            total = int(count or 0)
+        except (TypeError, ValueError):
+            continue
+        if number >= 1 and total > 0:
+            seasons.add(number)
+    return seasons
+
+
+def show_uses_season_folders(meta: Optional[dict], extra_seasons=None) -> bool:
+    """多季剧集按季分文件夹。电影和只有一季的剧仍然直接放在保存目录。"""
+    if isinstance(meta, dict) and meta.get("media_type") == "movie":
+        return False
+    seasons = set(regular_season_numbers(meta))
+    for number in extra_seasons or []:
+        try:
+            number = int(number)
+        except (TypeError, ValueError):
+            continue
+        if number >= 1:
+            seasons.add(number)
+    return len(seasons) >= 2
+
+
+def season_folder_name(season: int) -> str:
+    return f"Season {int(season):02d}"
+
+
+def season_of_file(filename: str, context: str = "") -> Optional[int]:
+    """从文件名或所在目录认出季号。没有集号时返回 None。"""
+    from app.sdk.pan115_share import parse_season_episode
+
+    season, episode = parse_season_episode(filename, context)
+    if episode <= 0:
+        return None
+    if season is None:
+        return 1
+    return int(season)
+
+
+def tmdb_name_season_folder(filename: str, use_folders: bool) -> str:
+    """从已经生成的 SxxExx 文件名得到季目录。单季或不启用时返回空。"""
+    if not use_folders:
+        return ""
+    matched = re.search(r"[Ss](\d{1,2})[Ee]\d{1,4}", str(filename or ""))
+    if not matched:
+        return ""
+    return season_folder_name(int(matched.group(1)))
+
+
 def build_tmdb_filename(filename: str, meta: Optional[dict], is_dir: bool = False, include_folders: bool = False) -> Tuple[str, str]:
     if not meta:
         return "", "未匹配到 TMDB 元数据"

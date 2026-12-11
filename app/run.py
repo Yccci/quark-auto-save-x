@@ -4547,8 +4547,23 @@ def get_share_detail():
     def preview_regex(share_detail):
         regex = request.json.get("regex")
         if regex.get("use_tmdb_naming"):
-            from app.sdk.tmdb_naming import build_tmdb_filename, resolve_tmdb_naming_meta
+            from app.sdk.tmdb_naming import (
+                build_tmdb_filename,
+                resolve_tmdb_naming_meta,
+                season_folder_name,
+                season_of_file,
+                show_uses_season_folders,
+                tmdb_name_season_folder,
+            )
             meta, reason = resolve_tmdb_naming_meta(regex, config_data)
+            preview_seasons = []
+            for file in share_detail["list"]:
+                if file.get("dir") or file.get("filtered"):
+                    continue
+                season = season_of_file(file.get("file_name") or "", file.get("context_name") or "")
+                if season is not None and season >= 1:
+                    preview_seasons.append(season)
+            use_folders = show_uses_season_folders(meta, preview_seasons)
             filterwords = regex.get("filterwords", "")
             if filterwords:
                 filtered_files = advanced_filter_files(share_detail["list"], filterwords)
@@ -4567,6 +4582,13 @@ def get_share_detail():
                     file["file_name_re"] = f"× {issue or '无法生成文件名'}"
                     continue
                 file["file_name_re"] = apply_subtitle_naming_rule(new_name, config_data.get("task_settings") or {})
+                folder = tmdb_name_season_folder(file["file_name_re"], use_folders)
+                if use_folders and not folder:
+                    season = season_of_file(file.get("file_name") or "", file.get("context_name") or "")
+                    if season is not None:
+                        folder = season_folder_name(season)
+                if folder:
+                    file["file_name_re"] = f"{folder}/{file['file_name_re']}"
             return share_detail
         # 检查是否为顺序命名模式
         if regex.get("use_sequence_naming") and regex.get("sequence_naming"):
