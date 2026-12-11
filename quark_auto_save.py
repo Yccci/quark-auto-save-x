@@ -1531,7 +1531,7 @@ class Quark:
 
     def __init__(self, cookie, index=None):
         self.cookie = cookie.strip()
-        self.index = index + 1
+        self.index = (0 if index is None else index) + 1
         self.is_active = False
         self.nickname = ""
         self.mparam = self._match_mparam_form_cookie(cookie)
