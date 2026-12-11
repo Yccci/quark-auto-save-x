@@ -11694,7 +11694,11 @@
         async runScriptNow(task_index = null) {
           body = {};
           if (task_index != null) {
-            if (!this.cloudOperationReady(this.formData.tasklist[task_index])) return;
+            const runningTask = this.formData.tasklist[task_index];
+            if (this.taskProviderOf(runningTask) === '115' && !String(this.formData.cookie_115 || '').trim()) {
+              this.showToast('请先在系统配置里扫码登录 115');
+              return;
+            }
             task = { ...this.formData.tasklist[task_index] };
             delete task.runweek;
             delete task.enddate;

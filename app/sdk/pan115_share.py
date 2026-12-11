@@ -263,3 +263,194 @@ def fetch_115_share_detail(
     }
     _cache_put(cache_key, copy.deepcopy(detail), cache_ttl_seconds)
     return detail
+
+
+def _headers(cookie: str) -> dict:
+    return {
+        "Cookie": cookie,
+        "Accept": "application/json, text/plain, */*",
+        "Referer": _REFERER,
+        "Origin": "https://115.com",
+        "User-Agent": _UA,
+    }
+
+
+def _default_http_post(url: str, data: dict, headers: dict, timeout: int) -> dict:
+    import requests
+    response = requests.post(url, data=data, headers=headers, timeout=timeout)
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise RuntimeError("115 返回内容不是有效 JSON")
+    return payload
+
+
+def _result_message(result: dict, fallback: str) -> str:
+    detail = (
+        str(result.get("error") or "").strip()
+        or str(result.get("msg") or "").strip()
+        or str(result.get("message") or "").strip()
+        or fallback
+    )
+    if any(word in detail for word in ("登录", "失效", "未登录")):
+        return "115 Cookie 已失效，请重新扫码登录"
+    if any(word in detail for word in ("频繁", "风控", "稍后", "太快")):
+        return "115 请求过于频繁，请稍后再试或把 API 最小间隔调大"
+    return detail
+
+
+def _is_duplicate_receive(result: dict) -> bool:
+    try:
+        errno = int(result.get("errno") or result.get("errNo") or result.get("err_no") or 0)
+    except (TypeError, ValueError):
+        errno = 0
+    if errno == 4100024:
+        return True
+    text = " ".join(
+        str(result.get(key) or "")
+        for key in ("error", "msg", "message", "error_msg")
+    )
+    return any(hint in text for hint in ("文件已接收", "无需重复接收", "已接收"))
+
+
+def _list_own_children(cookie: str, parent_cid: str, rate_limit_seconds: float, http_get: Callable) -> List[dict]:
+    children = []
+    offset = 0
+    for _page in range(_MAX_PAGES):
+        query = urllib.parse.urlencode({
+            "aid": 1,
+            "cid": parent_cid,
+            "o": "file_name",
+            "asc": 1,
+            "offset": offset,
+            "show_dir": 1,
+            "limit": _PAGE_LIMIT,
+            "format": "json",
+        })
+        _throttle(rate_limit_seconds)
+        result = http_get(f"https://webapi.115.com/files?{query}", _headers(cookie), 45)
+        if not result.get("state"):
+            raise RuntimeError(_result_message(result, "读取 115 目录失败"))
+        batch = result.get("data") or []
+        if not isinstance(batch, list):
+            batch = []
+        children.extend(item for item in batch if isinstance(item, dict))
+        if len(batch) < _PAGE_LIMIT:
+            break
+        offset += len(batch)
+    return children
+
+
+def _folder_id_of(item: dict) -> str:
+    folder_id = str(item.get("cid") or "").strip()
+    file_id = str(item.get("fid") or item.get("file_id") or "").strip()
+    sha1 = str(item.get("sha1") or item.get("sha") or "").strip()
+    if folder_id and not file_id and not sha1:
+        return folder_id
+    return ""
+
+
+def ensure_115_save_dir(
+    cookie: str,
+    savepath: str,
+    rate_limit_seconds: float = 0.35,
+    http_get: Optional[Callable] = None,
+    http_post: Optional[Callable] = None,
+) -> str:
+    cookie = str(cookie or "").strip()
+    if not cookie:
+        raise RuntimeError("请先在系统配置里扫码登录 115")
+    getter = http_get or _default_http_get
+    poster = http_post or _default_http_post
+    parent = "0"
+    parts = [part.strip() for part in str(savepath or "").replace("\\", "/").split("/") if part.strip()]
+    for name in parts:
+        if name in (".", "..") or "/" in name or "\\" in name:
+            raise RuntimeError(f"保存路径不合法: {name}")
+        children = _list_own_children(cookie, parent, rate_limit_seconds, getter)
+        existing = ""
+        for item in children:
+            if _folder_id_of(item) and str(item.get("n") or item.get("name") or "").strip() == name:
+                existing = _folder_id_of(item)
+                break
+        if existing:
+            parent = existing
+            continue
+        _throttle(rate_limit_seconds)
+        created = poster(
+            "https://webapi.115.com/files/add",
+            {"pid": parent, "cname": name},
+            _headers(cookie),
+            45,
+        )
+        folder_id = ""
+        for source in (created, created.get("data") if isinstance(created.get("data"), dict) else {}):
+            for key in ("cid", "id", "folder_id", "file_id"):
+                value = str((source or {}).get(key) or "").strip()
+                if value and value != "0":
+                    folder_id = value
+                    break
+            if folder_id:
+                break
+        if not folder_id:
+            children = _list_own_children(cookie, parent, rate_limit_seconds, getter)
+            for item in children:
+                if _folder_id_of(item) and str(item.get("n") or item.get("name") or "").strip() == name:
+                    folder_id = _folder_id_of(item)
+                    break
+        if not folder_id:
+            raise RuntimeError(_result_message(created, f"创建目录失败: {name}"))
+        parent = folder_id
+    return parent
+
+
+def receive_115_share(
+    cookie: str,
+    share_url: str,
+    dest_cid: str,
+    file_ids: List[str],
+    rate_limit_seconds: float = 0.35,
+    http_post: Optional[Callable] = None,
+) -> dict:
+    cookie = str(cookie or "").strip()
+    if not cookie:
+        raise RuntimeError("请先在系统配置里扫码登录 115")
+    parsed = parse_115_share_url(share_url)
+    share_code = str(parsed.get("share_code") or "")
+    if not share_code:
+        raise RuntimeError("未能识别 115 分享链接")
+    ids = []
+    seen = set()
+    for raw_id in file_ids or []:
+        file_id = str(raw_id or "").strip()
+        if not file_id or file_id in seen:
+            continue
+        seen.add(file_id)
+        ids.append(file_id)
+    if not ids:
+        raise RuntimeError("分享内容为空，无法转存")
+    poster = http_post or _default_http_post
+    received = 0
+    duplicated = 0
+    for start in range(0, len(ids), 50):
+        chunk = ids[start:start + 50]
+        _throttle(rate_limit_seconds)
+        result = poster(
+            "https://115cdn.com/webapi/share/receive",
+            {
+                "share_code": share_code,
+                "receive_code": str(parsed.get("receive_code") or ""),
+                "file_id": ",".join(chunk),
+                "cid": str(dest_cid or "0"),
+                "is_check": 0,
+            },
+            _headers(cookie),
+            45,
+        )
+        if _is_duplicate_receive(result):
+            duplicated += len(chunk)
+            continue
+        if not result.get("state"):
+            raise RuntimeError(_result_message(result, "115 转存失败"))
+        received += len(chunk)
+    return {"received": received, "duplicated": duplicated, "total": len(ids)}

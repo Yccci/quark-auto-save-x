@@ -5477,7 +5477,140 @@ def do_sign(account):
     print()
 
 
+def _115_request_limits():
+    try:
+        rate = float((CONFIG_DATA or {}).get("api_115_rate_limit_seconds", 0.35) or 0.35)
+    except (TypeError, ValueError):
+        rate = 0.35
+    try:
+        cache_ttl = int(float((CONFIG_DATA or {}).get("api_115_list_cache_ttl_seconds", 60) or 60))
+    except (TypeError, ValueError):
+        cache_ttl = 60
+    return max(0.05, min(2.0, rate)), max(0, min(3600, cache_ttl))
+
+
+def _task_in_schedule(task, ignore_execution_rules=False):
+    if ignore_execution_rules:
+        return True, ""
+    execution_mode = task.get("execution_mode") or (CONFIG_DATA or {}).get("execution_mode", "manual")
+    if execution_mode == "auto":
+        try:
+            task_name = task.get("taskname") or task.get("task_name") or ""
+            metrics = CalendarDB().get_task_metrics(task_name) if task_name else None
+            if metrics and metrics.get("progress_pct") is not None and int(metrics.get("progress_pct") or 0) >= 100:
+                return False, f"任务进度已达 {int(metrics.get('progress_pct') or 0)}%，跳过"
+            if metrics and metrics.get("progress_pct") is not None:
+                return True, ""
+        except Exception:
+            pass
+    enddate = task.get("enddate")
+    if enddate:
+        try:
+            if datetime.now().date() > datetime.strptime(enddate, "%Y-%m-%d").date():
+                return False, "任务不在执行周期内，跳过"
+        except Exception:
+            pass
+    runweek = task.get("runweek")
+    if runweek and (datetime.today().weekday() + 1) not in runweek:
+        return False, "任务不在执行周期内，跳过"
+    return True, ""
+
+
+def _115_child_share_url(share_url, fid, name):
+    parsed = urllib.parse.urlsplit(str(share_url or ""))
+    base = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, parsed.query, ""))
+    folder = f"{urllib.parse.quote(str(fid), safe='')}-{urllib.parse.quote(str(name or ''), safe='')}"
+    return f"{base}#/list/share/{folder}"
+
+
+def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
+    try:
+        from app.sdk.pan115_share import (
+            ensure_115_save_dir,
+            fetch_115_share_detail,
+            parse_115_share_url,
+            receive_115_share,
+        )
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app.sdk.pan115_share import (
+            ensure_115_save_dir,
+            fetch_115_share_detail,
+            parse_115_share_url,
+            receive_115_share,
+        )
+
+    cookie = str((CONFIG_DATA or {}).get("cookie_115") or "").strip()
+    if not cookie:
+        print("❌ 未配置 115 Cookie，跳过 115 转存")
+        return
+    rate, cache_ttl = _115_request_limits()
+    for index, task in enumerate(tasklist):
+        display_index = index + 1
+        if len(tasklist) == 1 and os.environ.get("ORIGINAL_TASK_INDEX"):
+            try:
+                display_index = int(os.environ.get("ORIGINAL_TASK_INDEX"))
+            except (ValueError, TypeError):
+                display_index = index + 1
+        print()
+        print(f"#{str(display_index).zfill(2)}------------------")
+        print(f"任务名称: {task.get('taskname')}")
+        print(f"分享链接: {task.get('shareurl')}")
+        print(f"保存路径: {task.get('savepath')}")
+        print("网盘: 115")
+        allowed, reason = _task_in_schedule(task, ignore_execution_rules)
+        if not allowed:
+            print(reason)
+            continue
+        if task.get("shareurl_ban"):
+            print(f"分享已失效: {task.get('shareurl_ban')}")
+            add_notify(f"❗《{task.get('taskname')}》分享已失效: {task.get('shareurl_ban')}\n")
+            continue
+        try:
+            share_url = task.get("shareurl") or ""
+            detail = fetch_115_share_detail(share_url, cookie, rate, cache_ttl)
+            entries = list(detail.get("list") or [])
+            parsed = parse_115_share_url(share_url)
+            if str(parsed.get("cid") or "0") == "0" and len(entries) == 1 and entries[0].get("dir"):
+                folder = entries[0]
+                inner_url = _115_child_share_url(share_url, folder.get("fid"), folder.get("file_name"))
+                detail = fetch_115_share_detail(inner_url, cookie, rate, cache_ttl)
+                entries = list(detail.get("list") or [])
+            if task.get("filterwords"):
+                entries = advanced_filter_files(entries, task.get("filterwords"))
+            startfid = str(task.get("startfid") or "")
+            if startfid:
+                start_index = next((i for i, item in enumerate(entries) if str(item.get("fid") or "") == startfid), None)
+                if start_index is not None:
+                    entries = entries[start_index:]
+            file_ids = [str(item.get("fid") or "") for item in entries if str(item.get("fid") or "")]
+            if not file_ids:
+                print("没有需要转存的文件")
+                add_notify(f"《{task.get('taskname')}》没有需要转存的文件\n")
+                continue
+            dest_cid = ensure_115_save_dir(cookie, task.get("savepath") or "", rate)
+            result = receive_115_share(cookie, share_url, dest_cid, file_ids, rate)
+            if result.get("received"):
+                message = f"转存完成，新增 {result['received']} 项"
+                if result.get("duplicated"):
+                    message += f"，{result['duplicated']} 项已在网盘中"
+            else:
+                message = "文件已在网盘中，没有新文件"
+            print(message)
+            add_notify(f"《{task.get('taskname')}》{message}\n")
+        except Exception as exc:
+            print(f"❌ 115 转存失败: {exc}")
+            add_notify(f"❗《{task.get('taskname')}》115 转存失败: {exc}\n")
+
+
 def do_save(account, tasklist=[], ignore_execution_rules=False):
+    tasklist = list(tasklist or [])
+    pan_tasks = [task for task in tasklist if str(task.get("provider") or "") == "115"]
+    tasklist = [task for task in tasklist if str(task.get("provider") or "") != "115"]
+    if pan_tasks:
+        _run_115_save_tasks(pan_tasks, ignore_execution_rules)
+    if not tasklist:
+        return
     print(f"🧩 载入插件")
     plugins, CONFIG_DATA["plugins"], task_plugins_config = Config.load_plugins(
         CONFIG_DATA.get("plugins", {})
@@ -7409,8 +7542,11 @@ def main():
             CONFIG_DATA["magic_regex"] = MAGIC_REGEX
         cookie_form_file = True
     # 获取cookie
-    cookies = Config.get_cookies(cookie_val)
-    if not cookies:
+    cookies = Config.get_cookies(cookie_val) if cookie_val else []
+    cookie_115 = ""
+    if cookie_form_file and isinstance(CONFIG_DATA, dict):
+        cookie_115 = str(CONFIG_DATA.get("cookie_115") or "").strip()
+    if not cookies and not cookie_115:
         print("❌ cookie 未配置")
         return
     # 读取云解压超时时间配置（秒），默认100
@@ -7430,26 +7566,39 @@ def main():
         acc.cloud_unarchive_timeout_seconds = cloud_unarchive_timeout
         accounts.append(acc)
     # 签到
-    print()
-    print(f"===============签到任务===============")
-    if tasklist_from_env:
-        verify_account(accounts[0])
-    else:
-        for account in accounts:
-            verify_account(account)
-            do_sign(account)
-    print()
+    if accounts:
+        print()
+        print(f"===============签到任务===============")
+        if tasklist_from_env:
+            verify_account(accounts[0])
+        else:
+            for account in accounts:
+                verify_account(account)
+                do_sign(account)
+        print()
+    elif cookie_115:
+        print("未配置夸克 Cookie，跳过夸克签到")
     # 转存
-    if accounts[0].is_active and cookie_form_file:
+    if cookie_form_file and ((accounts and accounts[0].is_active) or cookie_115):
         print(f"===============转存任务===============")
         # 任务列表
         if tasklist_from_env:
             # 若通过环境变量传入任务列表，视为手动运行，可由外层控制是否忽略执行周期/进度限制
             ignore_execution_rules = os.environ.get("IGNORE_EXECUTION_RULES", "").lower() in ["1", "true", "yes"]
-            do_save(accounts[0], tasklist_from_env, ignore_execution_rules=ignore_execution_rules)
+            transfer_tasks = tasklist_from_env
         else:
             # 定时任务或命令行全量运行，始终遵循执行周期/进度规则
-            do_save(accounts[0], CONFIG_DATA.get("tasklist", []), ignore_execution_rules=False)
+            ignore_execution_rules = False
+            transfer_tasks = CONFIG_DATA.get("tasklist", [])
+        if accounts and accounts[0].is_active:
+            do_save(accounts[0], transfer_tasks, ignore_execution_rules=ignore_execution_rules)
+        else:
+            pan_tasks = [task for task in transfer_tasks if str(task.get("provider") or "") == "115"]
+            if pan_tasks:
+                _run_115_save_tasks(pan_tasks, ignore_execution_rules)
+            quark_tasks = [task for task in transfer_tasks if str(task.get("provider") or "") != "115"]
+            if quark_tasks:
+                print("夸克账号不可用，跳过夸克转存")
         print()
     # 通知
     if NOTIFYS:
