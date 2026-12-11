@@ -3087,8 +3087,11 @@ class Quark:
                     # 路径已存在，直接设置fid
                     self.savepath_fid[savepath] = savepath_fids[0]["fid"]
 
+        # TMDB 自动命名：转存时先按全部文件保存，重命名放到 do_rename_task
+        if task.get("use_tmdb_naming"):
+            task["regex_pattern"] = None
         # 支持顺序命名模式
-        if task.get("use_sequence_naming") and task.get("sequence_naming"):
+        elif task.get("use_sequence_naming") and task.get("sequence_naming"):
             # 顺序命名模式下已经在do_save中打印了顺序命名信息，这里不再重复打印
             # 设置正则模式为空
             task["regex_pattern"] = None
@@ -3376,12 +3379,14 @@ class Quark:
                         # 如果原任务没有设置pattern，或者使用的是顺序/剧集命名，确保有基本的pattern
                         if (not subdir_task.get("pattern") or 
                             subdir_task.get("use_sequence_naming") or 
-                            subdir_task.get("use_episode_naming")):
+                            subdir_task.get("use_episode_naming") or
+                            subdir_task.get("use_tmdb_naming")):
                             subdir_task["pattern"] = ".*"
                             subdir_task["replace"] = ""
                             # 取消顺序命名和剧集命名模式，强制使用正则模式
                             subdir_task["use_sequence_naming"] = False
                             subdir_task["use_episode_naming"] = False
+                            subdir_task["use_tmdb_naming"] = False
                             
                         # 更新子目录的parent_dir_info，跟踪目录路径和更新状态
                         current_parent_info = parent_dir_info.copy() if parent_dir_info else {
@@ -3593,11 +3598,13 @@ class Quark:
                             not subdir_task.get("pattern")
                             or subdir_task.get("use_sequence_naming")
                             or subdir_task.get("use_episode_naming")
+                            or subdir_task.get("use_tmdb_naming")
                         ):
                             subdir_task["pattern"] = ".*"
                             subdir_task["replace"] = ""
                             subdir_task["use_sequence_naming"] = False
                             subdir_task["use_episode_naming"] = False
+                            subdir_task["use_tmdb_naming"] = False
 
                         current_parent_info = (
                             parent_dir_info.copy()
@@ -3765,11 +3772,13 @@ class Quark:
                     subdir_task = task.copy()
                     if (not subdir_task.get("pattern") or
                         subdir_task.get("use_sequence_naming") or
-                        subdir_task.get("use_episode_naming")):
+                        subdir_task.get("use_episode_naming") or
+                        subdir_task.get("use_tmdb_naming")):
                         subdir_task["pattern"] = ".*"
                         subdir_task["replace"] = ""
                         subdir_task["use_sequence_naming"] = False
                         subdir_task["use_episode_naming"] = False
+                        subdir_task["use_tmdb_naming"] = False
 
                     current_parent_info = parent_dir_info.copy() if parent_dir_info else {
                         "in_update_dir": False,
@@ -3810,8 +3819,12 @@ class Quark:
                             tree.merge(share_file["fid"], subdir_tree, deep=False)
                     continue
                 else:
+                    # TMDB 自动命名不在转存阶段改名
+                    if task.get("use_tmdb_naming"):
+                        pattern = ".*"
+                        replace = ""
                     # 检查是否是剧集命名模式
-                    if task.get("use_episode_naming") and task.get("regex_pattern"):
+                    elif task.get("use_episode_naming") and task.get("regex_pattern"):
                         # 使用预先准备好的正则表达式
                         pattern = task["regex_pattern"]
                         replace = ""
@@ -4004,7 +4017,7 @@ class Quark:
         fid_token_list = [item["share_fid_token"] for item in need_save_list]
         
         # 过滤掉没有真正内容更新的文件夹（仅在正则命名模式下）
-        if not task.get("use_sequence_naming") and not task.get("use_episode_naming") and need_save_list:
+        if not task.get("use_sequence_naming") and not task.get("use_episode_naming") and not task.get("use_tmdb_naming") and need_save_list:
             # 计算非目录文件数量
             non_dir_files = [item for item in need_save_list if not item.get("dir", False)]
             
@@ -4214,7 +4227,72 @@ class Quark:
                 pass
         return tree
 
+    def _rename_with_tmdb(self, task, subdir_path=""):
+        from app.sdk.tmdb_naming import build_tmdb_filename, resolve_tmdb_naming_meta
+
+        config = globals().get("CONFIG_DATA") or {}
+        meta, reason = resolve_tmdb_naming_meta(task, config)
+        if not meta:
+            print(f"TMDB自动命名跳过: {reason}")
+            return False, []
+
+        savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}{subdir_path}")
+        if not self.savepath_fid.get(savepath):
+            savepath_fids = self.get_fids([savepath])
+            if not savepath_fids:
+                return False, []
+            self.savepath_fid[savepath] = savepath_fids[0]["fid"]
+        dir_file_list = self.ls_dir(self.savepath_fid[savepath])
+        if isinstance(dir_file_list, dict):
+            print(f"TMDB自动命名跳过: 读取目录失败")
+            return False, []
+        if task.get("filterwords"):
+            dir_file_list = advanced_filter_files(dir_file_list, task["filterwords"])
+        existing_names = [item.get("file_name") for item in dir_file_list if item.get("file_name")]
+        renamed_pairs = []
+        for dir_file in dir_file_list:
+            if dir_file.get("dir"):
+                continue
+            new_name, issue = build_tmdb_filename(dir_file.get("file_name") or "", meta)
+            if issue or not new_name:
+                if issue:
+                    print(f"TMDB自动命名保留原名: {dir_file.get('file_name')}（{issue}）")
+                continue
+            new_name = apply_subtitle_naming_rule(new_name, task)
+            if new_name == dir_file.get("file_name"):
+                continue
+            if task.get("ignore_extension", False):
+                new_base = os.path.splitext(new_name)[0]
+                conflict = any(os.path.splitext(name)[0] == new_base for name in existing_names if name != dir_file.get("file_name"))
+            else:
+                conflict = new_name in existing_names and new_name != dir_file.get("file_name")
+            if conflict:
+                print(f"TMDB自动命名跳过: {dir_file.get('file_name')} → {new_name} 已存在同名文件")
+                continue
+            renamed_pairs.append((dir_file, new_name))
+            existing_names.append(new_name)
+
+        rename_logs = []
+        is_rename_count = 0
+        for dir_file, save_name in renamed_pairs:
+            try:
+                rename_return = self.rename(dir_file["fid"], save_name)
+                if isinstance(rename_return, dict) and rename_return.get("code") == 0:
+                    rename_logs.append(f"重命名: {dir_file['file_name']} → {save_name}")
+                    is_rename_count += 1
+                    self.update_transfer_record(task=task, file_info=dir_file, renamed_to=save_name)
+                else:
+                    error_msg = rename_return.get("message", "未知错误") if isinstance(rename_return, dict) else "未知错误"
+                    rename_logs.append(f"重命名: {dir_file['file_name']} → {save_name} 失败，{error_msg}")
+            except Exception as e:
+                rename_logs.append(f"重命名出错: {dir_file['file_name']} → {save_name}，错误: {str(e)}")
+        return is_rename_count > 0, rename_logs
+
     def do_rename_task(self, task, subdir_path=""):
+        if task.get("use_tmdb_naming"):
+            if task.get("update_subdir") and subdir_path:
+                return False, []
+            return self._rename_with_tmdb(task, subdir_path)
         # 检查是否为顺序命名模式
         if task.get("use_sequence_naming") and task.get("sequence_naming"):
             # 启用「更新目录」时：顺序命名仅作用于保存路径根层文件；子目录内只做转存与查重，不重命名
@@ -5474,7 +5552,9 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
         print(f"分享链接: {task['shareurl']}")
         print(f"保存路径: {task['savepath']}")
         # 根据命名模式显示不同信息
-        if task.get("use_sequence_naming") and task.get("sequence_naming"):
+        if task.get("use_tmdb_naming"):
+            print("命名规则: TMDB自动命名")
+        elif task.get("use_sequence_naming") and task.get("sequence_naming"):
             print(f"顺序命名: {task['sequence_naming']}")
         elif task.get("use_episode_naming") and task.get("episode_naming"):
             print(f"剧集命名: {task['episode_naming']}")
@@ -5585,7 +5665,7 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
             # 顺序/剧集 +「更新目录」：不在子路径递归重命名（仅根层 do_rename_task 已处理）；子目录见 dir_check_and_save 转存与查重
             
             # 处理子目录重命名 - 如果配置了更新目录且使用正则命名模式
-            if task.get("update_subdir") and task.get("pattern") is not None:
+            if task.get("update_subdir") and task.get("pattern") is not None and not task.get("use_tmdb_naming"):
                 # 获取保存路径
                 savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
                 if account.savepath_fid.get(savepath):

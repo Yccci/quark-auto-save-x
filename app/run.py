@@ -4147,6 +4147,28 @@ def get_share_detail():
     # 正则命名预览
     def preview_regex(share_detail):
         regex = request.json.get("regex")
+        if regex.get("use_tmdb_naming"):
+            from app.sdk.tmdb_naming import build_tmdb_filename, resolve_tmdb_naming_meta
+            meta, reason = resolve_tmdb_naming_meta(regex, config_data)
+            filterwords = regex.get("filterwords", "")
+            if filterwords:
+                filtered_files = advanced_filter_files(share_detail["list"], filterwords)
+                for item in share_detail["list"]:
+                    if item not in filtered_files:
+                        item["filtered"] = True
+                        item["file_name_re"] = "×"
+            for file in share_detail["list"]:
+                if file.get("dir") or file.get("filtered"):
+                    continue
+                if not meta:
+                    file["file_name_re"] = f"× {reason or '未匹配到 TMDB 元数据'}"
+                    continue
+                new_name, issue = build_tmdb_filename(file.get("file_name") or "", meta)
+                if issue or not new_name:
+                    file["file_name_re"] = f"× {issue or '无法生成文件名'}"
+                    continue
+                file["file_name_re"] = apply_subtitle_naming_rule(new_name, config_data.get("task_settings") or {})
+            return share_detail
         # 检查是否为顺序命名模式
         if regex.get("use_sequence_naming") and regex.get("sequence_naming"):
             # 顺序命名模式预览
@@ -5796,7 +5818,35 @@ def preview_rename():
         # 按不同命名模式处理
         preview_results = []
         
-        if naming_mode == "sequence":
+        if naming_mode == "tmdb":
+            from app.sdk.tmdb_naming import build_tmdb_filename, resolve_tmdb_naming_meta
+            query = request.args.get("tmdb_query", "") or pattern
+            meta, reason = resolve_tmdb_naming_meta({"taskname": query, "tmdb_query": query, "content_type": request.args.get("content_type", "")}, config_data)
+            for file in filtered_files:
+                if not meta:
+                    preview_results.append({
+                        "original_name": file["file_name"],
+                        "new_name": f"× {reason or '未匹配到 TMDB 元数据'}",
+                        "file_id": file["fid"]
+                    })
+                    continue
+                new_name, issue = build_tmdb_filename(
+                    file["file_name"], meta, is_dir=bool(file.get("dir")), include_folders=include_folders
+                )
+                if issue or not new_name:
+                    preview_results.append({
+                        "original_name": file["file_name"],
+                        "new_name": f"× {issue or '无法生成文件名'}",
+                        "file_id": file["fid"]
+                    })
+                    continue
+                new_name = apply_subtitle_naming_rule(new_name, config_data.get("task_settings") or {})
+                preview_results.append({
+                    "original_name": file["file_name"],
+                    "new_name": new_name,
+                    "file_id": file["fid"]
+                })
+        elif naming_mode == "sequence":
             # 顺序命名模式
             # 排序文件（按文件名或修改时间）
             filtered_files.sort(key=lambda x: sort_file_by_name(x["file_name"]))

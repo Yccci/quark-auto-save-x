@@ -16,13 +16,14 @@ import logging
 logger = logging.getLogger(__name__)
 
 class TMDBService:
-    def __init__(self, api_key: str = None, poster_language: str = "zh-CN"):
+    def __init__(self, api_key: str = None, poster_language: str = "zh-CN", language: str = None, region: str = None, cache_ttl_seconds: int = None):
         self.api_key = api_key
         # 首选改为 api.tmdb.org，备选为 api.themoviedb.org
         self.primary_url = "https://api.tmdb.org/3"
         self.backup_url = "https://api.themoviedb.org/3"
         self.current_url = self.primary_url
-        self.language = "zh-CN"  # 返回中文数据
+        self.language = (language or "zh-CN").strip() or "zh-CN"
+        self.region = (region or "").strip()
         self.poster_language = poster_language  # 海报语言设置
         # 复用会话，开启重试
         self.session = requests.Session()
@@ -32,7 +33,11 @@ class TMDBService:
         self.session.mount('https://', adapter)
         # 简单内存缓存，避免短时间重复请求
         self._cache = {}
-        self._cache_ttl_seconds = 600
+        try:
+            ttl = int(cache_ttl_seconds) if cache_ttl_seconds else 600
+        except (TypeError, ValueError):
+            ttl = 600
+        self._cache_ttl_seconds = min(720 * 3600, max(60, ttl))
         
     def is_configured(self) -> bool:
         """检查TMDB API是否已配置"""
@@ -64,6 +69,8 @@ class TMDBService:
             'language': self.language,
             'include_adult': False
         })
+        if self.region:
+            params.setdefault('region', self.region)
         
         # 简单缓存键
         try:
@@ -141,6 +148,34 @@ class TMDBService:
         if result and result.get('results'):
             return result['results']
         return []
+
+    def search_movie(self, query: str, year: str = None) -> Optional[Dict]:
+        """搜索电影"""
+        params = {'query': query}
+        if year:
+            params['primary_release_year'] = year
+        result = self._make_request('/search/movie', params)
+        if result and result.get('results'):
+            return result['results'][0]
+        return None
+
+    def search_movie_all(self, query: str, year: str = None) -> List[Dict]:
+        """搜索电影，返回所有搜索结果"""
+        params = {'query': query}
+        if year:
+            params['primary_release_year'] = year
+        result = self._make_request('/search/movie', params)
+        if result and result.get('results'):
+            return result['results']
+        return []
+
+    def get_movie_details(self, movie_id: int) -> Optional[Dict]:
+        """获取电影详细信息"""
+        return self._make_request(f'/movie/{movie_id}')
+
+    def get_movie_alternative_titles(self, movie_id: int) -> Optional[Dict]:
+        """获取电影别名"""
+        return self._make_request(f'/movie/{movie_id}/alternative_titles')
     
     def get_tv_show_details(self, tv_id: int) -> Optional[Dict]:
         """获取电视剧详细信息"""

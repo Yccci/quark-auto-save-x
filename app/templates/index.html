@@ -1000,6 +1000,45 @@
               </div>
               <input type="text" v-model="formData.tmdb_api_key" class="form-control" placeholder="输入 TMDB API 密钥，用于获取电视节目的元数据" title="TMDB API密钥，用于获取电视节目的元数据">
             </div>
+            <div class="input-group api-config-group" title="启用后，TMDB 自动命名会用片名、年份、别名和季度总集数生成标准文件名">
+              <div class="input-group-prepend">
+                <span class="input-group-text">TMDB 元数据增强</span>
+              </div>
+              <select class="form-control" v-model="formData.tmdb_metadata.enabled">
+                <option value="enabled">启用</option>
+                <option value="disabled">禁用</option>
+              </select>
+            </div>
+            <div class="row" v-if="formData.tmdb_metadata && formData.tmdb_metadata.enabled !== 'disabled'">
+              <div class="col-lg-4 col-md-6 mb-2">
+                <div class="input-group" title="TMDB 返回数据的语言，推荐 zh-CN">
+                  <div class="input-group-prepend">
+                    <span class="input-group-text">语言</span>
+                  </div>
+                  <input type="text" class="form-control" v-model="formData.tmdb_metadata.language" placeholder="zh-CN">
+                </div>
+              </div>
+              <div class="col-lg-4 col-md-6 mb-2">
+                <div class="input-group" title="TMDB 搜索地区，推荐 CN">
+                  <div class="input-group-prepend">
+                    <span class="input-group-text">地区</span>
+                  </div>
+                  <input type="text" class="form-control" v-model="formData.tmdb_metadata.region" placeholder="CN">
+                </div>
+              </div>
+              <div class="col-lg-4 col-md-6 mb-2">
+                <div class="input-group" title="TMDB 元数据缓存时长">
+                  <div class="input-group-prepend">
+                    <span class="input-group-text">缓存时长</span>
+                  </div>
+                  <input type="text" class="form-control no-spinner" v-model="formData.tmdb_metadata.cache_ttl_hours" placeholder="24">
+                  <div class="input-group-append">
+                    <span class="input-group-text square-append">小时</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <p class="text-muted" style="font-size: 0.85rem;">启用后可在命名规则中选择 TMDB 自动命名。电影命名为「片名 (年份)」，剧集命名为「片名 (年份) - S01E02」。识别不出集数时保留原名。</p>
             <div class="input-group api-config-group">
               <div class="input-group-prepend">
                 <span class="input-group-text">
@@ -1352,17 +1391,22 @@
                       </div>
                     </div>
                   </div>
-                  <div class="form-group row" :title="task.use_sequence_naming || task.use_episode_naming ? (task.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}、剧名.S03E{}等，{}将被替换为集序号（按文件名和修改日期智能排序），目录中的文件夹会被自动过滤' : '输入带[]占位符的重命名格式，如：剧名 - S01E[]、剧名.S03E[]等，[]将被替换为从文件名中提取的集编号，目录中的文件夹会被自动过滤') : '可用作筛选，只转存匹配到文件名的文件，留空则直接转存所有文件'">
+                  <div class="form-group row" :title="namingModeTitle(task)">
                     <label class="col-sm-2 col-form-label">命名规则</label>
                     <div class="col-sm-10">
                       <div class="input-group">
                         <div class="input-group-prepend">
-                          <button class="btn btn-outline-secondary" type="button" @click="fileSelect.selectDir=true;fileSelect.previewRegex=true;fileSelect.sortBy='file_name_re';fileSelect.sortOrder='desc';showShareSelect(task.__originalIndex !== undefined ? task.__originalIndex : index)" :title="task.use_sequence_naming ? '预览顺序命名效果' : (task.use_episode_naming ? '预览剧集命名效果' : '预览正则命名效果')">
-                            {{ task.use_sequence_naming ? '顺序命名' : (task.use_episode_naming ? '剧集命名' : '正则命名') }}
-                          </button>
+                          <select class="form-control save-path-preset-select naming-mode-select" :value="namingModeOf(task)" @change="setNamingMode(task, $event.target.value)" title="选择命名规则">
+                            <option value="regex">正则命名</option>
+                            <option value="sequence">顺序命名</option>
+                            <option value="episode">剧集命名</option>
+                            <option value="tmdb">TMDB自动命名</option>
+                          </select>
+                          <button class="btn btn-outline-secondary" type="button" @click="fileSelect.selectDir=true;fileSelect.previewRegex=true;fileSelect.sortBy='file_name_re';fileSelect.sortOrder='desc';showShareSelect(task.__originalIndex !== undefined ? task.__originalIndex : index)" :title="'预览' + namingModeLabel(task) + '效果'"><i class="bi bi-eye"></i></button>
                         </div>
-                        <input type="text" name="pattern[]" class="form-control" v-model="task.pattern" :placeholder="task.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}' : (task.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]' : '匹配表达式')"  list="magicRegex" @input="detectNamingMode(task); onPatternChange(task.__originalIndex !== undefined ? task.__originalIndex : index, task)">
-                        <input v-if="!task.use_sequence_naming && !task.use_episode_naming" type="text" name="replace[]" class="form-control" v-model="task.replace" placeholder="替换表达式">
+                        <input v-if="task.use_tmdb_naming" type="text" class="form-control" value="片名 (年份) - SxxExx" readonly title="电影为「片名 (年份)」，剧集为「片名 (年份) - S01E02」。集数从文件名识别，识别不出则保留原名">
+                        <input v-else type="text" name="pattern[]" class="form-control" v-model="task.pattern" :placeholder="task.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}' : (task.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]' : '匹配表达式')"  list="magicRegex" @input="detectNamingMode(task); onPatternChange(task.__originalIndex !== undefined ? task.__originalIndex : index, task)">
+                        <input v-if="!task.use_sequence_naming && !task.use_episode_naming && !task.use_tmdb_naming" type="text" name="replace[]" class="form-control" v-model="task.replace" placeholder="替换表达式">
                         <div class="input-group-append" title="保存时只比较文件名的部分，01.mp4和01.mkv视同为同一文件，不重复转存">
                           <div class="input-group-text">
                             <input type="checkbox" v-model="task.ignore_extension">&nbsp;忽略后缀
@@ -1845,19 +1889,21 @@
                 <!-- 桌面端结构（原有） -->
                 <div class="d-flex align-items-center file-manager-rule-bar">
                   <div class="input-group-prepend">
-                    <button class="btn btn-outline-secondary" type="button" @click="previewAndRename"
-                      :title="fileManager.use_sequence_naming ? '预览顺序命名效果' : (fileManager.use_episode_naming ? '预览剧集命名效果' : '预览正则命名效果')">
-                      {{ fileManager.use_sequence_naming ? '顺序命名' : (fileManager.use_episode_naming ? '剧集命名' : '正则命名') }}
-                    </button>
+                    <select class="form-control save-path-preset-select naming-mode-select" :value="namingModeOf(fileManager)" @change="setNamingMode(fileManager, $event.target.value)" title="选择命名规则">
+                      <option value="regex">正则命名</option>
+                      <option value="sequence">顺序命名</option>
+                      <option value="episode">剧集命名</option>
+                      <option value="tmdb">TMDB自动命名</option>
+                    </select>
                   </div>
                   <input type="text" class="form-control file-manager-input" v-model="fileManager.pattern"
-                    :placeholder="fileManager.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}' : (fileManager.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]' : '匹配表达式')"
+                    :placeholder="fileManager.use_tmdb_naming ? '可选，输入片名辅助匹配，留空使用当前文件夹名' : (fileManager.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}' : (fileManager.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]' : '匹配表达式'))"
                     @input="detectFileManagerNamingMode"
                     :title="fileManager.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}、剧名.S03E{}等，{}将被替换为集序号（按文件名和修改日期智能排序）' : (fileManager.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]、剧名.S03E[]等，[]将被替换为从文件名中提取的集编号' : '只重命名匹配到文件名的文件，留空不会进行重命名')">
                   <input v-if="fileManager.use_sequence_naming" type="text" class="form-control file-manager-input" v-model="fileManager.sequence_start"
                     placeholder="可选，输入起始序号，留空从 01 开始"
                     title="自定义起始序号，留空默认从01开始；位数由输入决定，如001为3位补零，0001为4位补零">
-                  <input v-else-if="!fileManager.use_episode_naming" type="text" class="form-control file-manager-input" v-model="fileManager.replace" placeholder="替换表达式" title="替换表达式">
+                  <input v-else-if="!fileManager.use_episode_naming && !fileManager.use_tmdb_naming" type="text" class="form-control file-manager-input" v-model="fileManager.replace" placeholder="替换表达式" title="替换表达式">
                   <input type="text" class="form-control file-manager-input" v-model="fileManager.filterwords" placeholder="可选，输入过滤词汇，用逗号分隔，如：纯享，txt，超前企划" title="名称包含过滤词汇的项目不会被重命名，多个词用逗号分隔，支持通过文件名和扩展名过滤文件和文件夹，支持使用保留词|过滤词的格式实现高级过滤，查阅Wiki了解详情">
                   <div class="input-group-append">
                     <div class="input-group-text" title="勾选后，重命名和过滤规则也将应用于文件夹">
@@ -1873,19 +1919,21 @@
                   <!-- 第一行：命名按钮+表达式+替换表达式 -->
                   <div class="input-group mb-2">
                     <div class="input-group-prepend">
-                      <button class="btn btn-outline-secondary" type="button" @click="previewAndRename"
-                        :title="fileManager.use_sequence_naming ? '预览顺序命名效果' : (fileManager.use_episode_naming ? '预览剧集命名效果' : '预览正则命名效果')">
-                        {{ fileManager.use_sequence_naming ? '顺序命名' : (fileManager.use_episode_naming ? '剧集命名' : '正则命名') }}
-                      </button>
+                      <select class="form-control save-path-preset-select naming-mode-select" :value="namingModeOf(fileManager)" @change="setNamingMode(fileManager, $event.target.value)" title="选择命名规则">
+                        <option value="regex">正则命名</option>
+                        <option value="sequence">顺序命名</option>
+                        <option value="episode">剧集命名</option>
+                        <option value="tmdb">TMDB自动命名</option>
+                      </select>
                     </div>
                     <input type="text" class="form-control" v-model="fileManager.pattern"
-                      :placeholder="fileManager.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}' : (fileManager.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]' : '匹配表达式')"
+                      :placeholder="fileManager.use_tmdb_naming ? '可选，输入片名辅助匹配，留空使用当前文件夹名' : (fileManager.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}' : (fileManager.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]' : '匹配表达式'))"
                       @input="detectFileManagerNamingMode"
                       :title="fileManager.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}、剧名.S03E{}等，{}将被替换为集序号（按文件名和修改日期智能排序）' : (fileManager.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]、剧名.S03E[]等，[]将被替换为从文件名中提取的集编号' : '只重命名匹配到文件名的文件，留空不会进行重命名')">
                     <input v-if="fileManager.use_sequence_naming" type="text" class="form-control" v-model="fileManager.sequence_start"
                       placeholder="可选，输入起始序号，留空从 01 开始"
                       title="自定义起始序号，留空默认从01开始；位数由输入决定，如001为3位补零，0001为4位补零">
-                    <input v-else-if="!fileManager.use_episode_naming" type="text" class="form-control" v-model="fileManager.replace" placeholder="替换表达式" title="替换表达式">
+                    <input v-else-if="!fileManager.use_episode_naming && !fileManager.use_tmdb_naming" type="text" class="form-control" v-model="fileManager.replace" placeholder="替换表达式" title="替换表达式">
                   </div>
                   <!-- 第二行：过滤规则+含文件夹+按钮，flex包裹，含文件夹有圆角，按钮有8px间距和圆角 -->
                   <div class="input-group d-flex align-items-center">
@@ -2594,9 +2642,7 @@
         <div class="modal-content">
           <div class="modal-header">
             <h5 class="modal-title" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">
-              <span v-if="fileSelect.previewRegex && fileSelect.index >= 0 && formData.tasklist[fileSelect.index]" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">{{ formData.tasklist[fileSelect.index].use_sequence_naming ? '顺序命名预览' : (formData.tasklist[fileSelect.index].use_episode_naming ? '剧集命名预览' : '正则命名预览') }}</span>
-              <span v-else-if="fileSelect.previewRegex && fileSelect.index === -1 && document.getElementById('fileSelectModal').getAttribute('data-modal-type') === 'preview'" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">{{ createTask.taskData.use_sequence_naming ? '顺序命名预览' : (createTask.taskData.use_episode_naming ? '剧集命名预览' : '正则命名预览') }}</span>
-              <span v-else-if="fileSelect.previewRegex && fileSelect.index === -1 && document.getElementById('fileSelectModal').getAttribute('data-modal-type') === 'preview-filemanager'" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">{{ fileManager.use_sequence_naming ? '顺序命名预览' : (fileManager.use_episode_naming ? '剧集命名预览' : '正则命名预览') }}</span>
+              <span v-if="fileSelect.previewRegex" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">{{ namingModeLabel(previewNamingTask()) }}预览</span>
               <span v-else-if="fileSelect.selectDir" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">选择{{fileManager.extract.selectExtractFolderMode ? '解压到的' : (fileSelect.moveMode ? '移动到的' : (fileSelect.selectShare ? '需转存的' : '保存到的'))}}文件夹</span>
               <span v-else style="font-weight: 600; font-family: inherit; letter-spacing: normal;">选择起始文件</span>
               <div v-if="modalLoading" class="spinner-border spinner-border-sm m-1" role="status"></div>
@@ -2620,6 +2666,10 @@
               </nav>
               <!-- 文件列表 -->
               <div class="mb-3" v-if="fileSelect.previewRegex">
+                <div v-if="namingModeOf(previewNamingTask()) === 'tmdb'" style="padding-left: 12px;">
+                  <span style="font-weight: 600;">TMDB自动命名：</span>
+                  <span class="text-muted">电影为「片名 (年份)」，剧集为「片名 (年份) - S01E02」。集数从文件名识别，识别不出则保留原名。</span>
+                </div>
                 <!-- 任务配置的命名预览 -->
                 <div v-if="fileSelect.index >= 0 && formData.tasklist[fileSelect.index]">
                   <div v-if="formData.tasklist[fileSelect.index].use_sequence_naming">
@@ -2698,16 +2748,7 @@
                 <thead>
                   <tr>
                     <th scope="col" class="col-filename cursor-pointer" style="padding-left: 5px; font-family: inherit; letter-spacing: normal;" @click="sortFileList('file_name')">文件名 <i v-if="fileSelect.sortBy === 'file_name'" :class="fileSelect.sortOrder === 'asc' ? 'bi bi-arrow-up' : 'bi bi-arrow-down'"></i></th>
-                    <th scope="col" class="col-rename cursor-pointer" v-if="fileSelect.selectShare || fileSelect.previewRegex" style="padding-left: 5px; font-family: inherit; letter-spacing: normal;" @click="sortFileList('file_name_re')">{{
-                      fileSelect.index !== null && fileSelect.index >= 0 && formData.tasklist[fileSelect.index] ?
-                        (formData.tasklist[fileSelect.index].use_sequence_naming ? '顺序命名' :
-                        (formData.tasklist[fileSelect.index].use_episode_naming ? '剧集命名' : '正则命名')) :
-                      fileSelect.index === -1 && (document.getElementById('fileSelectModal').getAttribute('data-modal-type') === 'preview' || document.getElementById('fileSelectModal').getAttribute('data-modal-type') === 'source' || document.getElementById('fileSelectModal').getAttribute('data-modal-type') === 'start-file') ?
-                        (createTask.taskData.use_sequence_naming ? '顺序命名' :
-                        (createTask.taskData.use_episode_naming ? '剧集命名' : '正则命名')) :
-                        (fileManager.use_sequence_naming ? '顺序命名' :
-                        (fileManager.use_episode_naming ? '剧集命名' : '正则命名'))
-                    }} <i v-if="fileSelect.sortBy === 'file_name_re'" :class="fileSelect.sortOrder === 'asc' ? 'bi bi-arrow-up' : 'bi bi-arrow-down'"></i></th>
+                    <th scope="col" class="col-rename cursor-pointer" v-if="fileSelect.selectShare || fileSelect.previewRegex" style="padding-left: 5px; font-family: inherit; letter-spacing: normal;" @click="sortFileList('file_name_re')">{{ namingModeLabel(previewNamingTask()) }} <i v-if="fileSelect.sortBy === 'file_name_re'" :class="fileSelect.sortOrder === 'asc' ? 'bi bi-arrow-up' : 'bi bi-arrow-down'"></i></th>
                     <template v-if="!fileSelect.previewRegex">
                       <th scope="col" class="col-size cursor-pointer" style="font-family: inherit; letter-spacing: normal;" @click="sortFileList('size')">大小 <i v-if="fileSelect.sortBy === 'size'" :class="fileSelect.sortOrder === 'asc' ? 'bi bi-arrow-up' : 'bi bi-arrow-down'"></i></th>
                       <th scope="col" class="col-date cursor-pointer" style="font-family: inherit; letter-spacing: normal;" @click="sortFileList('updated_at')">修改日期 <i v-if="fileSelect.sortBy === 'updated_at'" :class="fileSelect.sortOrder === 'asc' ? 'bi bi-arrow-up' : 'bi bi-arrow-down'"></i></th>
@@ -2944,17 +2985,22 @@
                   </div>
                 </div>
               </div>
-              <div class="form-group row" :title="createTask.taskData.use_sequence_naming || createTask.taskData.use_episode_naming ? (createTask.taskData.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}、剧名.S03E{}等，{}将被替换为集序号（按文件名和修改日期智能排序），目录中的文件夹会被自动过滤' : '输入带[]占位符的重命名格式，如：剧名 - S01E[]、剧名.S03E[]等，[]将被替换为从文件名中提取的集编号，目录中的文件夹会被自动过滤') : '可用作筛选，只转存匹配到文件名的文件，留空则直接转存所有文件'">
+              <div class="form-group row" :title="namingModeTitle(createTask.taskData)">
                 <label class="col-sm-2 col-form-label">命名规则</label>
                 <div class="col-sm-10">
                   <div class="input-group">
                     <div class="input-group-prepend">
-                      <button class="btn btn-outline-secondary" type="button" @click="fileSelect.selectDir=true;fileSelect.previewRegex=true;fileSelect.sortBy='file_name_re';fileSelect.sortOrder='desc';showShareSelect(-1)" :title="createTask.taskData.use_sequence_naming ? '预览顺序命名效果' : (createTask.taskData.use_episode_naming ? '预览剧集命名效果' : '预览正则命名效果')">
-                        {{ createTask.taskData.use_sequence_naming ? '顺序命名' : (createTask.taskData.use_episode_naming ? '剧集命名' : '正则命名') }}
-                      </button>
+                      <select class="form-control save-path-preset-select naming-mode-select" :value="namingModeOf(createTask.taskData)" @change="setNamingMode(createTask.taskData, $event.target.value)" title="选择命名规则">
+                        <option value="regex">正则命名</option>
+                        <option value="sequence">顺序命名</option>
+                        <option value="episode">剧集命名</option>
+                        <option value="tmdb">TMDB自动命名</option>
+                      </select>
+                      <button class="btn btn-outline-secondary" type="button" @click="fileSelect.selectDir=true;fileSelect.previewRegex=true;fileSelect.sortBy='file_name_re';fileSelect.sortOrder='desc';showShareSelect(-1)" :title="'预览' + namingModeLabel(createTask.taskData) + '效果'"><i class="bi bi-eye"></i></button>
                     </div>
-                    <input type="text" name="pattern[]" class="form-control" v-model="createTask.taskData.pattern" :placeholder="createTask.taskData.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}' : (createTask.taskData.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]' : '匹配表达式')"  list="magicRegex" @input="detectNamingMode(createTask.taskData); onPatternChange(-1, createTask.taskData)">
-                    <input v-if="!createTask.taskData.use_sequence_naming && !createTask.taskData.use_episode_naming" type="text" name="replace[]" class="form-control" v-model="createTask.taskData.replace" placeholder="替换表达式">
+                    <input v-if="createTask.taskData.use_tmdb_naming" type="text" class="form-control" value="片名 (年份) - SxxExx" readonly title="电影为「片名 (年份)」，剧集为「片名 (年份) - S01E02」。集数从文件名识别，识别不出则保留原名">
+                    <input v-else type="text" name="pattern[]" class="form-control" v-model="createTask.taskData.pattern" :placeholder="createTask.taskData.use_sequence_naming ? '输入带{}占位符的重命名格式，如：剧名 - S01E{}' : (createTask.taskData.use_episode_naming ? '输入带[]占位符的重命名格式，如：剧名 - S01E[]' : '匹配表达式')"  list="magicRegex" @input="detectNamingMode(createTask.taskData); onPatternChange(-1, createTask.taskData)">
+                    <input v-if="!createTask.taskData.use_sequence_naming && !createTask.taskData.use_episode_naming && !createTask.taskData.use_tmdb_naming" type="text" name="replace[]" class="form-control" v-model="createTask.taskData.replace" placeholder="替换表达式">
                     <div class="input-group-append" title="保存时只比较文件名的部分，01.mp4和01.mkv视同为同一文件，不重复转存">
                       <div class="input-group-text">
                         <input type="checkbox" v-model="createTask.taskData.ignore_extension">&nbsp;忽略后缀
@@ -3379,7 +3425,13 @@
               media_id: ""
             }
           },
-          tmdb_api_key: ""
+          tmdb_api_key: "",
+          tmdb_metadata: {
+            enabled: "enabled",
+            language: "zh-CN",
+            region: "CN",
+            cache_ttl_hours: 24
+          }
         },
         userInfoList: [], // 用户信息列表
         accountsDetail: [], // 账号详细信息列表
@@ -3398,6 +3450,7 @@
           use_sequence_naming: false,
           episode_naming: "",
           use_episode_naming: false,
+          use_tmdb_naming: false,
           execution_mode: null, // 将在openCreateTaskModal中设置为formData.execution_mode
           auto_extract_archive: "" // 空字符串表示继承全局设置
         },
@@ -3583,6 +3636,7 @@
           // 命名模式
           use_sequence_naming: false,
           use_episode_naming: false,
+          use_tmdb_naming: false,
           // 正则表达式
           pattern: '',
           replace: '',
@@ -3830,6 +3884,7 @@
             use_sequence_naming: false,
             episode_naming: "",
             use_episode_naming: false,
+          use_tmdb_naming: false,
             update_subdir: "",
             startfid: "",
             shareurl_ban: null
@@ -9584,6 +9639,7 @@
               }
               // 后端加载配置属于系统性赋值，不应触发未保存提示
               this.suppressConfigModifiedOnce = true;
+              this.normalizeTmdbMetadata(config_data);
               this.formData = config_data;
               
               setTimeout(() => {
@@ -12313,6 +12369,8 @@
               sequence_naming: task.sequence_naming,
               use_episode_naming: task.use_episode_naming,
               episode_naming: task.episode_naming,
+              use_tmdb_naming: task.use_tmdb_naming,
+              content_type: task.content_type || ((task.calendar_info || {}).extracted || {}).content_type || '',
               episode_patterns: this.formData.episode_patterns
             };
           } else if (this.fileSelect.index !== null && this.fileSelect.index >= 0 && this.formData.tasklist[this.fileSelect.index]) {
@@ -12327,6 +12385,8 @@
               sequence_naming: task.sequence_naming,
               use_episode_naming: task.use_episode_naming,
               episode_naming: task.episode_naming,
+              use_tmdb_naming: task.use_tmdb_naming,
+              content_type: task.content_type || ((task.calendar_info || {}).extracted || {}).content_type || '',
               episode_patterns: this.formData.episode_patterns
             };
           } else {
@@ -12341,6 +12401,7 @@
               sequence_naming: '',
               use_episode_naming: false,
               episode_naming: '',
+              use_tmdb_naming: false,
               episode_patterns: this.formData.episode_patterns
             };
           }
@@ -12790,7 +12851,96 @@
           }
           return shareurl;
         },
+        namingModeOf(task) {
+          if (!task) return 'regex';
+          if (task.use_tmdb_naming) return 'tmdb';
+          if (task.use_sequence_naming) return 'sequence';
+          if (task.use_episode_naming) return 'episode';
+          return 'regex';
+        },
+        namingModeLabel(task) {
+          return { tmdb: 'TMDB自动命名', sequence: '顺序命名', episode: '剧集命名', regex: '正则命名' }[this.namingModeOf(task)] || '正则命名';
+        },
+        namingModeTitle(task) {
+          const mode = this.namingModeOf(task);
+          if (mode === 'tmdb') return '按 TMDB 元数据自动命名。电影为「片名 (年份)」，剧集为「片名 (年份) - S01E02」。集数从文件名识别，识别不出则保留原名';
+          if (mode === 'sequence') return '输入带{}占位符的重命名格式，如：剧名 - S01E{}、剧名.S03E{}等，{}将被替换为集序号（按文件名和修改日期智能排序），目录中的文件夹会被自动过滤';
+          if (mode === 'episode') return '输入带[]占位符的重命名格式，如：剧名 - S01E[]、剧名.S03E[]等，[]将被替换为从文件名中提取的集编号，目录中的文件夹会被自动过滤';
+          return '可用作筛选，只转存匹配到文件名的文件，留空则直接转存所有文件';
+        },
+        previewNamingTask() {
+          if (this.fileSelect.index >= 0 && this.formData.tasklist && this.formData.tasklist[this.fileSelect.index]) {
+            return this.formData.tasklist[this.fileSelect.index];
+          }
+          const modal = document.getElementById('fileSelectModal');
+          const modalType = modal ? modal.getAttribute('data-modal-type') : '';
+          if (this.fileSelect.index === -1 && modalType === 'preview-filemanager') return this.fileManager;
+          if (this.fileSelect.index === -1) return this.createTask.taskData;
+          return null;
+        },
+        setNamingMode(task, mode) {
+          if (!task) return;
+          if (mode === 'tmdb') {
+            if (!task.use_tmdb_naming) {
+              task._pattern_backup = task.pattern;
+              task._replace_backup = task.replace;
+            }
+            task.use_tmdb_naming = true;
+            task.use_sequence_naming = false;
+            task.use_episode_naming = false;
+            task.sequence_naming = '';
+            task.episode_naming = '';
+            if (task !== this.fileManager) {
+              task.pattern = '';
+              task.replace = '';
+            }
+          } else if (mode === 'sequence') {
+            task.use_tmdb_naming = false;
+            task.use_sequence_naming = true;
+            task.use_episode_naming = false;
+            if (!task.pattern || !String(task.pattern).includes('{}')) {
+              task.pattern = (task.taskname || '剧名') + ' - S01E{}';
+            }
+            task.sequence_naming = task.pattern;
+            task.episode_naming = '';
+            task.replace = '';
+          } else if (mode === 'episode') {
+            task.use_tmdb_naming = false;
+            task.use_sequence_naming = false;
+            task.use_episode_naming = true;
+            if (!task.pattern || !String(task.pattern).includes('[]')) {
+              task.pattern = (task.taskname || '剧名') + ' - S01E[]';
+            }
+            task.episode_naming = task.pattern;
+            task.sequence_naming = '';
+            task.replace = '';
+          } else {
+            task.use_tmdb_naming = false;
+            task.use_sequence_naming = false;
+            task.use_episode_naming = false;
+            task.sequence_naming = '';
+            task.episode_naming = '';
+            if (task._pattern_backup && !String(task._pattern_backup).includes('{}') && !String(task._pattern_backup).includes('[]')) {
+              task.pattern = task._pattern_backup;
+              task.replace = task._replace_backup || '';
+            }
+          }
+          this.$forceUpdate();
+        },
+        normalizeTmdbMetadata(config) {
+          const defaults = { enabled: 'enabled', language: 'zh-CN', region: 'CN', cache_ttl_hours: 24 };
+          if (!config.tmdb_metadata || typeof config.tmdb_metadata !== 'object') {
+            config.tmdb_metadata = { ...defaults };
+            return;
+          }
+          Object.keys(defaults).forEach(key => {
+            if (config.tmdb_metadata[key] === undefined || config.tmdb_metadata[key] === null || config.tmdb_metadata[key] === '') {
+              config.tmdb_metadata[key] = defaults[key];
+            }
+          });
+        },
         detectNamingMode(task) {
+          if (task && task.use_tmdb_naming) return;
           // 检测是否为顺序命名模式或剧集命名模式
           let isSequenceNaming = false;
           let isEpisodeNaming = false;
@@ -12813,6 +12963,7 @@
               task._replace_backup = task.replace;
               task.use_sequence_naming = true;
               task.use_episode_naming = false;
+              task.use_tmdb_naming = false;
             }
             task.sequence_naming = task.pattern;
           } else if (isEpisodeNaming) {
@@ -12822,13 +12973,15 @@
               task._replace_backup = task.replace;
               task.use_episode_naming = true;
               task.use_sequence_naming = false;
+              task.use_tmdb_naming = false;
             }
             task.episode_naming = task.pattern;
           } else {
             // 切换回正则命名模式
-            if (task.use_sequence_naming || task.use_episode_naming) {
+            if (task.use_sequence_naming || task.use_episode_naming || task.use_tmdb_naming) {
               task.use_sequence_naming = false;
               task.use_episode_naming = false;
+              task.use_tmdb_naming = false;
               task.sequence_naming = null;
               task.episode_naming = null;
             }
@@ -15825,7 +15978,8 @@
               pattern: this.fileManager.pattern,
               replace: this.fileManager.replace,
               sequence_start: this.fileManager.sequence_start,
-              naming_mode: this.fileManager.use_sequence_naming ? 'sequence' : (this.fileManager.use_episode_naming ? 'episode' : 'regex'),
+              naming_mode: this.namingModeOf(this.fileManager),
+              tmdb_query: this.fileManager.use_tmdb_naming ? (this.fileManager.pattern || ((this.fileManager.paths || []).slice(-1)[0] || {}).name || '') : '',
               include_folders: this.fileManager.include_folders,
               filterwords: this.fileManager.filterwords,
               // 添加页面大小参数，获取所有文件
@@ -16584,6 +16738,7 @@
           }
         },
         detectFileManagerNamingMode() {
+          if (this.fileManager.use_tmdb_naming) return;
           // 检测是否为顺序命名模式或剧集命名模式
           const currentValue = this.fileManager.pattern;
           
@@ -16595,18 +16750,21 @@
             const isEpisodeNaming = !isSequenceNaming && currentValue.includes('[]');
             
             // 处理模式切换
-            if (isSequenceNaming) {
+              if (isSequenceNaming) {
               // 切换到顺序命名模式
               this.fileManager.use_sequence_naming = true;
               this.fileManager.use_episode_naming = false;
+              this.fileManager.use_tmdb_naming = false;
             } else if (isEpisodeNaming) {
               // 切换到剧集命名模式
               this.fileManager.use_sequence_naming = false;
               this.fileManager.use_episode_naming = true;
+              this.fileManager.use_tmdb_naming = false;
             } else {
               // 切换到正则命名模式
               this.fileManager.use_sequence_naming = false;
               this.fileManager.use_episode_naming = false;
+              this.fileManager.use_tmdb_naming = false;
             }
           }
         },
@@ -17273,6 +17431,7 @@
           this.createTask.taskData.replace = "";
           this.createTask.taskData.use_sequence_naming = false;
           this.createTask.taskData.use_episode_naming = false;
+          this.createTask.taskData.use_tmdb_naming = false;
           this.createTask.taskData.sequence_naming = "";
           this.createTask.taskData.episode_naming = "";
           this.createTask.taskData.shareurl = "";
