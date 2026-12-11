@@ -3031,13 +3031,8 @@ class Quark:
         if not savepath:
             print("保存路径为空，跳过")
             return False
-        manual = ""
-        if task.get("shareurl_ban"):
-            print(f"已保存的分享失效，改为搜索其他分享: {task.get('shareurl_ban')}")
-        else:
-            manual = str(task.get("shareurl") or "").strip()
         searched = _search_share_urls(task.get("taskname"), "quark")
-        urls = _pick_share_urls([manual] if manual else [], searched, _is_quark_share_url, _quark_share_key)
+        urls = _pick_share_urls([], searched, _is_quark_share_url, _quark_share_key)
         if not urls:
             message = "没有找到可转存的夸克分享"
             print(message)
@@ -3045,16 +3040,10 @@ class Quark:
             return False
         print(f"候选分享 {len(urls)} 个")
         candidates = []
-        manual_key = _quark_share_key(manual) if manual else ""
         priority = task.get("quality_priority") or task.get("video_qualities")
         for url in urls:
             try:
-                files = _collect_quark_share_files(
-                    self,
-                    url,
-                    priority,
-                    startfid=str(task.get("startfid") or "") if manual_key and _quark_share_key(url) == manual_key else "",
-                )
+                files = _collect_quark_share_files(self, url, priority)
                 candidates.extend(files)
                 print(f"读取分享 {_quark_share_key(url)}：{len(files)} 个文件")
             except Exception as exc:
@@ -3103,6 +3092,7 @@ class Quark:
             add_notify(f"《{task.get('taskname')}》{message}\n")
             return False
         saved = self._save_quark_chosen(task, chosen, to_pdir_fid)
+        saved = self._extract_quark_archives(task, saved, to_pdir_fid)
         if not saved:
             message = "没有转存成功的文件"
             print(message)
@@ -3209,6 +3199,55 @@ class Quark:
                     except Exception:
                         pass
         return saved
+
+    def _find_saved_archive(self, to_pdir_fid, name):
+        for _attempt in range(3):
+            listing = self.ls_dir(to_pdir_fid)
+            if isinstance(listing, list):
+                for entry in listing:
+                    if isinstance(entry, dict) and not entry.get("dir") and entry.get("file_name") == name:
+                        return entry
+            time.sleep(1)
+        return None
+
+    def _extract_quark_archives(self, task, saved, to_pdir_fid):
+        mode = task.get("auto_extract_archive") or "disabled"
+        if not self._is_auto_extract_enabled(mode):
+            return saved
+        kept = []
+        for item in saved or []:
+            name = str(item.get("file_name") or "")
+            if not name or item.get("dir") or not self.is_archive_file(name):
+                kept.append(item)
+                continue
+            archive = self._find_saved_archive(to_pdir_fid, name)
+            if not archive:
+                print(f"未在保存目录找到压缩包 {name}，跳过自动解压")
+                kept.append(item)
+                continue
+            print(f"自动解压: {name}")
+            try:
+                result = self.process_auto_extract(archive.get("fid"), name, to_pdir_fid, mode, task)
+            except Exception as exc:
+                print(f"自动解压失败 {name}: {exc}")
+                kept.append(item)
+                continue
+            if not isinstance(result, dict) or not result.get("success"):
+                kept.append(item)
+                continue
+            if not result.get("archive_deleted"):
+                kept.append(item)
+            for moved in result.get("moved_files") or []:
+                moved_name = str(moved.get("file_name") or "")
+                if not moved_name:
+                    continue
+                kept.append({
+                    "fid": moved.get("fid") or moved_name,
+                    "file_name": moved_name,
+                    "dir": False,
+                    "size": moved.get("size") or 0,
+                })
+        return kept
 
     def dir_check_and_save(self, task, pwd_id, stoken, pdir_fid="", subdir_path="", parent_dir_info=None):
         tree = Tree()
@@ -5996,7 +6035,6 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
         print()
         print(f"#{str(display_index).zfill(2)}------------------")
         print(f"任务名称: {task.get('taskname')}")
-        print(f"分享链接: {task.get('shareurl') or '（按任务名称搜索）'}")
         print(f"保存路径: {task.get('savepath')}")
         print(f"清晰度: {_quality_text(task)}")
         print("网盘: 115")
@@ -6004,14 +6042,9 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
         if not allowed:
             print(reason)
             continue
-        manual = ""
-        if task.get("shareurl_ban"):
-            print(f"已保存的分享失效，改为搜索其他分享: {task.get('shareurl_ban')}")
-        else:
-            manual = str(task.get("shareurl") or "").strip()
         try:
             searched = _search_share_urls(task.get("taskname"), "115")
-            urls = _pick_share_urls([manual] if manual else [], searched, is_115_share_url, _115_share_key)
+            urls = _pick_share_urls([], searched, is_115_share_url, _115_share_key)
             if not urls:
                 message = "没有找到可转存的 115 分享"
                 print(message)
@@ -6019,7 +6052,6 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
                 continue
             print(f"候选分享 {len(urls)} 个")
             candidates = []
-            manual_key = _115_share_key(manual) if manual else ""
             for url in urls:
                 try:
                     files = _collect_115_share_files(
@@ -6028,7 +6060,6 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
                         rate,
                         cache_ttl,
                         task.get("quality_priority") or task.get("video_qualities"),
-                        startfid=str(task.get("startfid") or "") if manual_key and _115_share_key(url) == manual_key else "",
                     )
                     candidates.extend(files)
                     print(f"读取分享 {_115_share_key(url)}：{len(files)} 个文件")
@@ -6176,275 +6207,1726 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
         # 默认返回True（兼容未知模式）
         return True
 
-    # 执行任务
-    for index, task in enumerate(tasklist):
-        # 检查环境变量获取真实的任务索引（用于显示）
-        if len(tasklist) == 1 and os.environ.get("ORIGINAL_TASK_INDEX"):
-            try:
-                display_index = int(os.environ.get("ORIGINAL_TASK_INDEX"))
-            except (ValueError, TypeError):
-                display_index = index + 1
-        else:
-            display_index = index + 1
-            
-        print()
-        print(f"#{str(display_index).zfill(2)}------------------")
-        print(f"任务名称: {task['taskname']}")
-        print(f"分享链接: {task.get('shareurl') or '（按任务名称搜索）'}")
-        print(f"保存路径: {task['savepath']}")
-        print(f"清晰度: {_quality_text(task)}")
-        print("网盘: 夸克")
-        # 根据命名模式显示不同信息
-        if task.get("use_tmdb_naming"):
-            print("命名规则: TMDB自动命名")
-        elif task.get("use_sequence_naming") and task.get("sequence_naming"):
-            print(f"顺序命名: {task['sequence_naming']}")
-        elif task.get("use_episode_naming") and task.get("episode_naming"):
-            print(f"剧集命名: {task['episode_naming']}")
-        else:
-            # 正则命名模式
-            if task.get("pattern") is not None:  # 修改为判断是否为None，而非是否为真值
-                print(f"正则匹配: {task['pattern']}")
-            if task.get("replace") is not None:  # 显示替换规则，即使为空字符串
-                print(f"正则替换: {task['replace']}")
-        if task.get("filterwords"):
-            print(f"过滤规则: {task['filterwords']}")
-        if task.get("update_subdir"):
-            print(f"更新目录: {task['update_subdir']}")
-        # 获取任务的执行周期模式，优先使用任务自身的execution_mode，否则使用系统配置的execution_mode
-        execution_mode = task.get("execution_mode") or CONFIG_DATA.get("execution_mode", "manual")
-        
-        # 根据执行周期模式显示日志
-        if execution_mode == "auto":
-            # 按任务进度执行（自动）
-            try:
-                # 检查是否有任务进度数据
-                cal_db = CalendarDB()
-                task_name = task.get("taskname") or task.get("task_name") or ""
-                if task_name:
-                    metrics = cal_db.get_task_metrics(task_name)
-                    if metrics and metrics.get("progress_pct") is not None:
-                        # 有任务进度数据，显示自动模式
-                        print(f"执行周期: 自动")
-                    else:
-                        # 没有任务进度数据，退回按自选周期执行，显示自选周期信息
-                        if task.get("runweek") or task.get("enddate"):
-                            print(
-                                f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')} (自动模式，无进度数据，退回自选周期)"
-                            )
-                        else:
-                            print(f"执行周期: 自动 (无进度数据，退回自选周期)")
-                else:
-                    # 没有任务名称，退回按自选周期执行
-                    if task.get("runweek") or task.get("enddate"):
-                        print(
-                            f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')} (自动模式，无任务名称，退回自选周期)"
-                        )
-                    else:
-                        print(f"执行周期: 自动 (无任务名称，退回自选周期)")
-            except Exception:
-                # 获取任务进度失败，退回按自选周期执行
-                if task.get("runweek") or task.get("enddate"):
-                    print(
-                        f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')} (自动模式，获取进度失败，退回自选周期)"
-                    )
-                else:
-                    print(f"执行周期: 自动 (获取进度失败，退回自选周期)")
-        else:
-            # 按自选周期执行（自选）- 原有逻辑
-            if task.get("runweek") or task.get("enddate"):
-                print(
-                    f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')}"
-                )
-        
-        print()
-        # 判断任务周期
-        if not is_time(task):
-            if execution_mode == "auto":
-                # 按任务进度执行时的跳过提示
+    _saved_update_subdirs = [(task, task.get("update_subdir")) for task in tasklist]
+    for _task, _saved_update_subdir in _saved_update_subdirs:
+        _task["update_subdir"] = ""
+    try:
+        # 执行任务
+        for index, task in enumerate(tasklist):
+            # 检查环境变量获取真实的任务索引（用于显示）
+            if len(tasklist) == 1 and os.environ.get("ORIGINAL_TASK_INDEX"):
                 try:
+                    display_index = int(os.environ.get("ORIGINAL_TASK_INDEX"))
+                except (ValueError, TypeError):
+                    display_index = index + 1
+            else:
+                display_index = index + 1
+            
+            print()
+            print(f"#{str(display_index).zfill(2)}------------------")
+            print(f"任务名称: {task['taskname']}")
+            print(f"保存路径: {task['savepath']}")
+            print(f"清晰度: {_quality_text(task)}")
+            print("网盘: 夸克")
+            # 根据命名模式显示不同信息
+            if task.get("use_tmdb_naming"):
+                print("命名规则: TMDB自动命名")
+            elif task.get("use_sequence_naming") and task.get("sequence_naming"):
+                print(f"顺序命名: {task['sequence_naming']}")
+            elif task.get("use_episode_naming") and task.get("episode_naming"):
+                print(f"剧集命名: {task['episode_naming']}")
+            else:
+                # 正则命名模式
+                if task.get("pattern") is not None:  # 修改为判断是否为None，而非是否为真值
+                    print(f"正则匹配: {task['pattern']}")
+                if task.get("replace") is not None:  # 显示替换规则，即使为空字符串
+                    print(f"正则替换: {task['replace']}")
+            if task.get("filterwords"):
+                print(f"过滤规则: {task['filterwords']}")
+            if task.get("update_subdir"):
+                print(f"更新目录: {task['update_subdir']}")
+            # 获取任务的执行周期模式，优先使用任务自身的execution_mode，否则使用系统配置的execution_mode
+            execution_mode = task.get("execution_mode") or CONFIG_DATA.get("execution_mode", "manual")
+        
+            # 根据执行周期模式显示日志
+            if execution_mode == "auto":
+                # 按任务进度执行（自动）
+                try:
+                    # 检查是否有任务进度数据
                     cal_db = CalendarDB()
                     task_name = task.get("taskname") or task.get("task_name") or ""
                     if task_name:
                         metrics = cal_db.get_task_metrics(task_name)
                         if metrics and metrics.get("progress_pct") is not None:
-                            progress_pct = int(metrics.get("progress_pct", 0))
-                            print(f"任务进度已达 {progress_pct}%，跳过")
+                            # 有任务进度数据，显示自动模式
+                            print(f"执行周期: 自动")
+                        else:
+                            # 没有任务进度数据，退回按自选周期执行，显示自选周期信息
+                            if task.get("runweek") or task.get("enddate"):
+                                print(
+                                    f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')} (自动模式，无进度数据，退回自选周期)"
+                                )
+                            else:
+                                print(f"执行周期: 自动 (无进度数据，退回自选周期)")
+                    else:
+                        # 没有任务名称，退回按自选周期执行
+                        if task.get("runweek") or task.get("enddate"):
+                            print(
+                                f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')} (自动模式，无任务名称，退回自选周期)"
+                            )
+                        else:
+                            print(f"执行周期: 自动 (无任务名称，退回自选周期)")
+                except Exception:
+                    # 获取任务进度失败，退回按自选周期执行
+                    if task.get("runweek") or task.get("enddate"):
+                        print(
+                            f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')} (自动模式，获取进度失败，退回自选周期)"
+                        )
+                    else:
+                        print(f"执行周期: 自动 (获取进度失败，退回自选周期)")
+            else:
+                # 按自选周期执行（自选）- 原有逻辑
+                if task.get("runweek") or task.get("enddate"):
+                    print(
+                        f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')}"
+                    )
+        
+            print()
+            # 判断任务周期
+            if not is_time(task):
+                if execution_mode == "auto":
+                    # 按任务进度执行时的跳过提示
+                    try:
+                        cal_db = CalendarDB()
+                        task_name = task.get("taskname") or task.get("task_name") or ""
+                        if task_name:
+                            metrics = cal_db.get_task_metrics(task_name)
+                            if metrics and metrics.get("progress_pct") is not None:
+                                progress_pct = int(metrics.get("progress_pct", 0))
+                                print(f"任务进度已达 {progress_pct}%，跳过")
+                            else:
+                                print(f"任务不在执行周期内，跳过")
                         else:
                             print(f"任务不在执行周期内，跳过")
-                    else:
+                    except Exception:
                         print(f"任务不在执行周期内，跳过")
-                except Exception:
+                else:
+                    # 按自选周期执行时的跳过提示（原有逻辑）
                     print(f"任务不在执行周期内，跳过")
             else:
-                # 按自选周期执行时的跳过提示（原有逻辑）
-                print(f"任务不在执行周期内，跳过")
-        else:
-            # 保存之前的通知信息
-            global NOTIFYS
-            notifys_before = NOTIFYS.copy()
+                # 保存之前的通知信息
+                global NOTIFYS
+                notifys_before = NOTIFYS.copy()
             
-            # 将全局的自动解压设置添加到任务中
-            # 任务级明确为 disabled 时保持禁用；任务级为空或无效时继承全局设置
-            task_settings = CONFIG_DATA.get("task_settings", {})
-            task_mode = task.get("auto_extract_archive")
-            if task_mode == "disabled":
-                pass  # 明确禁用，不覆盖
-            elif not task_mode or task_mode not in Quark.VALID_EXTRACT_MODES:
-                task["auto_extract_archive"] = task_settings.get("auto_extract_archive", "disabled")
+                # 将全局的自动解压设置添加到任务中
+                # 任务级明确为 disabled 时保持禁用；任务级为空或无效时继承全局设置
+                task_settings = CONFIG_DATA.get("task_settings", {})
+                task_mode = task.get("auto_extract_archive")
+                if task_mode == "disabled":
+                    pass  # 明确禁用，不覆盖
+                elif not task_mode or task_mode not in Quark.VALID_EXTRACT_MODES:
+                    task["auto_extract_archive"] = task_settings.get("auto_extract_archive", "disabled")
             
-            # 执行保存任务
-            is_new_tree = account.do_save_task(task)
+                # 执行保存任务
+                is_new_tree = account.do_save_task(task)
             
-            # 检查是否需要清除重复的通知
-            # 由于在修改顺序，现在不需要特殊处理通知
-            is_special_sequence = (task.get("use_sequence_naming") and task.get("sequence_naming")) or (task.get("use_episode_naming") and task.get("episode_naming"))
-            # 对于正则命名模式，也将其视为特殊序列
-            is_regex_mode = not is_special_sequence and task.get("pattern") is not None
+                # 检查是否需要清除重复的通知
+                # 由于在修改顺序，现在不需要特殊处理通知
+                is_special_sequence = (task.get("use_sequence_naming") and task.get("sequence_naming")) or (task.get("use_episode_naming") and task.get("episode_naming"))
+                # 对于正则命名模式，也将其视为特殊序列
+                is_regex_mode = not is_special_sequence and task.get("pattern") is not None
             
-            # 执行重命名任务，但收集日志而不是立即打印
-            is_rename, rename_logs = account.do_rename_task(task)
+                # 执行重命名任务，但收集日志而不是立即打印
+                is_rename, rename_logs = account.do_rename_task(task)
 
-            # 顺序/剧集 +「更新目录」：不在子路径递归重命名（仅根层 do_rename_task 已处理）；子目录见 dir_check_and_save 转存与查重
+                # 顺序/剧集 +「更新目录」：不在子路径递归重命名（仅根层 do_rename_task 已处理）；子目录见 dir_check_and_save 转存与查重
             
-            # 处理子目录重命名 - 如果配置了更新目录且使用正则命名模式
-            if task.get("update_subdir") and task.get("pattern") is not None and not task.get("use_tmdb_naming"):
-                # 获取保存路径
-                savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
-                if account.savepath_fid.get(savepath):
-                    # 递归处理所有符合条件的子目录
-                    def process_subdirs(current_path, relative_path=""):
-                        # 获取当前目录的文件列表
-                        current_fid = account.savepath_fid.get(current_path)
-                        if not current_fid:
-                            # 尝试获取目录的fid
-                            path_fids = account.get_fids([current_path])
-                            if path_fids:
-                                current_fid = path_fids[0]["fid"]
-                                account.savepath_fid[current_path] = current_fid
-                            else:
-                                print(f"无法获取目录fid: {current_path}")
-                                return
+                # 处理子目录重命名 - 如果配置了更新目录且使用正则命名模式
+                if task.get("update_subdir") and task.get("pattern") is not None and not task.get("use_tmdb_naming"):
+                    # 获取保存路径
+                    savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
+                    if account.savepath_fid.get(savepath):
+                        # 递归处理所有符合条件的子目录
+                        def process_subdirs(current_path, relative_path=""):
+                            # 获取当前目录的文件列表
+                            current_fid = account.savepath_fid.get(current_path)
+                            if not current_fid:
+                                # 尝试获取目录的fid
+                                path_fids = account.get_fids([current_path])
+                                if path_fids:
+                                    current_fid = path_fids[0]["fid"]
+                                    account.savepath_fid[current_path] = current_fid
+                                else:
+                                    print(f"无法获取目录fid: {current_path}")
+                                    return
                         
-                        current_dir_files = account.ls_dir(current_fid)
+                            current_dir_files = account.ls_dir(current_fid)
                         
-                        # 处理当前目录
-                        if relative_path:
-                            # 对当前目录执行重命名操作
-                            subtask = task.copy()
-                            if not subtask.get("pattern"):
-                                subtask["pattern"] = ".*"
-                                subtask["replace"] = ""
+                            # 处理当前目录
+                            if relative_path:
+                                # 对当前目录执行重命名操作
+                                subtask = task.copy()
+                                if not subtask.get("pattern"):
+                                    subtask["pattern"] = ".*"
+                                    subtask["replace"] = ""
                             
-                            subdir_is_rename, subdir_rename_logs = account.do_rename_task(subtask, relative_path)
+                                subdir_is_rename, subdir_rename_logs = account.do_rename_task(subtask, relative_path)
                             
-                            # 合并日志
-                            if subdir_is_rename and subdir_rename_logs:
-                                clean_logs = []
-                                for log in subdir_rename_logs:
-                                    if "失败" not in log:
-                                        clean_logs.append(log)
+                                # 合并日志
+                                if subdir_is_rename and subdir_rename_logs:
+                                    clean_logs = []
+                                    for log in subdir_rename_logs:
+                                        if "失败" not in log:
+                                            clean_logs.append(log)
                                 
-                                rename_logs.extend(clean_logs)
-                                nonlocal is_rename
-                                is_rename = is_rename or subdir_is_rename
+                                    rename_logs.extend(clean_logs)
+                                    nonlocal is_rename
+                                    is_rename = is_rename or subdir_is_rename
                         
-                        # 找出符合更新目录规则的子目录
-                        subdirs = []
-                        for file in current_dir_files:
-                            if file["dir"]:
-                                # 如果是根目录，检查是否符合更新目录的规则
-                                if not relative_path and re.search(task["update_subdir"], file["file_name"]):
-                                    subdirs.append(file)
-                                # 如果已经在某个更新目录内，则所有子目录都需要处理
-                                elif relative_path:
-                                    subdirs.append(file)
+                            # 找出符合更新目录规则的子目录
+                            subdirs = []
+                            for file in current_dir_files:
+                                if file["dir"]:
+                                    # 如果是根目录，检查是否符合更新目录的规则
+                                    if not relative_path and re.search(task["update_subdir"], file["file_name"]):
+                                        subdirs.append(file)
+                                    # 如果已经在某个更新目录内，则所有子目录都需要处理
+                                    elif relative_path:
+                                        subdirs.append(file)
                         
-                        # 对每个子目录递归调用
-                        for subdir in subdirs:
-                            # 构建子目录完整路径
-                            subdir_full_path = f"{current_path}/{subdir['file_name']}"
-                            subdir_relative_path = f"{relative_path}/{subdir['file_name']}"
+                            # 对每个子目录递归调用
+                            for subdir in subdirs:
+                                # 构建子目录完整路径
+                                subdir_full_path = f"{current_path}/{subdir['file_name']}"
+                                subdir_relative_path = f"{relative_path}/{subdir['file_name']}"
                             
-                            # 递归处理子目录
-                            process_subdirs(subdir_full_path, subdir_relative_path)
+                                # 递归处理子目录
+                                process_subdirs(subdir_full_path, subdir_relative_path)
                     
-                    # 从根目录开始递归处理
-                    process_subdirs(savepath)
+                        # 从根目录开始递归处理
+                        process_subdirs(savepath)
             
-            # 处理云解压后“保持原目录结构”的子目录重命名
-            # 与顶层目录使用相同的重命名规则
-            auto_extract_subdirs = task.get("_auto_extract_subdirs") or []
-            for ae_subdir in auto_extract_subdirs:
-                # 顺序/剧集且启用「更新目录」时：仅保存路径根层重命名；解压产生的子目录与更新目录子树一致，不再套顺序/剧集规则
-                if task.get("update_subdir") and (
-                    task.get("use_sequence_naming") or task.get("use_episode_naming")
-                ):
-                    continue
-                try:
-                    subtask = task.copy()
-                    subdir_is_rename, subdir_rename_logs = account.do_rename_task(
-                        subtask, ae_subdir
-                    )
-                    if subdir_is_rename and subdir_rename_logs:
-                        # 过滤掉失败日志，只保留成功的
-                        clean_logs = []
-                        for log in subdir_rename_logs:
-                            if "失败" not in log:
-                                clean_logs.append(log)
-                        rename_logs.extend(clean_logs)
-                        is_rename = is_rename or subdir_is_rename
-                except Exception as e:
-                    # 防御性处理，避免子目录异常影响主流程
-                    print(f"⚠️ 自动解压子目录重命名出错（{ae_subdir}）: {e}")
+                # 处理云解压后“保持原目录结构”的子目录重命名
+                # 与顶层目录使用相同的重命名规则
+                auto_extract_subdirs = task.get("_auto_extract_subdirs") or []
+                for ae_subdir in auto_extract_subdirs:
+                    # 顺序/剧集且启用「更新目录」时：仅保存路径根层重命名；解压产生的子目录与更新目录子树一致，不再套顺序/剧集规则
+                    if task.get("update_subdir") and (
+                        task.get("use_sequence_naming") or task.get("use_episode_naming")
+                    ):
+                        continue
+                    try:
+                        subtask = task.copy()
+                        subdir_is_rename, subdir_rename_logs = account.do_rename_task(
+                            subtask, ae_subdir
+                        )
+                        if subdir_is_rename and subdir_rename_logs:
+                            # 过滤掉失败日志，只保留成功的
+                            clean_logs = []
+                            for log in subdir_rename_logs:
+                                if "失败" not in log:
+                                    clean_logs.append(log)
+                            rename_logs.extend(clean_logs)
+                            is_rename = is_rename or subdir_is_rename
+                    except Exception as e:
+                        # 防御性处理，避免子目录异常影响主流程
+                        print(f"⚠️ 自动解压子目录重命名出错（{ae_subdir}）: {e}")
             
-            # 简化日志处理 - 只保留成功的重命名消息
-            if rename_logs:
-                success_logs = []
-                for log in rename_logs:
-                    if "失败" not in log:
-                        success_logs.append(log)
-                # 完全替换日志，只显示成功部分
-                rename_logs = success_logs
+                # 简化日志处理 - 只保留成功的重命名消息
+                if rename_logs:
+                    success_logs = []
+                    for log in rename_logs:
+                        if "失败" not in log:
+                            success_logs.append(log)
+                    # 完全替换日志，只显示成功部分
+                    rename_logs = success_logs
                 
-            # 对于顺序命名模式，需要重新创建文件树以显示实际的文件名
-            # 这确保显示的是实际存在的文件名，而不是预期的文件名
-            # 检查是否是保持原目录结构模式
-            auto_extract_mode_check = task.get("auto_extract_archive", "disabled")
-            keep_structure_check = "keep_structure" in auto_extract_mode_check if account._is_auto_extract_enabled(auto_extract_mode_check) else False
-            auto_extract_subdirs_check = task.get("_auto_extract_subdirs") or []
+                # 对于顺序命名模式，需要重新创建文件树以显示实际的文件名
+                # 这确保显示的是实际存在的文件名，而不是预期的文件名
+                # 检查是否是保持原目录结构模式
+                auto_extract_mode_check = task.get("auto_extract_archive", "disabled")
+                keep_structure_check = "keep_structure" in auto_extract_mode_check if account._is_auto_extract_enabled(auto_extract_mode_check) else False
+                auto_extract_subdirs_check = task.get("_auto_extract_subdirs") or []
             
-            # 如果是保持原目录结构模式且有自动解压的子目录，跳过重新创建文件树
-            # 因为文件已经在子目录中，文件树会通过 _auto_extract_subdirs 的逻辑来显示
-            if keep_structure_check and auto_extract_subdirs_check:
-                # 跳过重新创建文件树，使用原来的文件树
-                pass
-            elif (
-                task.get("shareurl")
-                and rename_logs
-                and is_rename
-                and (task.get("use_sequence_naming") or task.get("use_episode_naming"))
-                # 启用「更新目录」时保留 do_save_task 合并后的完整目录树；勿用仅扫描保存根目录的 new_tree 覆盖（否则会丢失子文件夹展示）
-                and not task.get("update_subdir")
-            ):
-                # 获取当前目录
-                savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
-                if account.savepath_fid.get(savepath):
-                    # 创建新的Tree对象
-                    new_tree = Tree()
-                    # 创建根节点
-                    new_tree.create_node(
-                        savepath,
-                        "root",
-                        data={
-                            "is_dir": True,
-                        },
-                    )
+                # 如果是保持原目录结构模式且有自动解压的子目录，跳过重新创建文件树
+                # 因为文件已经在子目录中，文件树会通过 _auto_extract_subdirs 的逻辑来显示
+                if keep_structure_check and auto_extract_subdirs_check:
+                    # 跳过重新创建文件树，使用原来的文件树
+                    pass
+                elif (
+                    task.get("shareurl")
+                    and rename_logs
+                    and is_rename
+                    and (task.get("use_sequence_naming") or task.get("use_episode_naming"))
+                    # 启用「更新目录」时保留 do_save_task 合并后的完整目录树；勿用仅扫描保存根目录的 new_tree 覆盖（否则会丢失子文件夹展示）
+                    and not task.get("update_subdir")
+                ):
+                    # 获取当前目录
+                    savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
+                    if account.savepath_fid.get(savepath):
+                        # 创建新的Tree对象
+                        new_tree = Tree()
+                        # 创建根节点
+                        new_tree.create_node(
+                            savepath,
+                            "root",
+                            data={
+                                "is_dir": True,
+                            },
+                        )
                     
+                        # 获取实际的文件名映射
+                        actual_file_names = account.get_actual_file_names_from_directory(task, rename_logs)
+
+                        # 从重命名日志中提取预期的文件名映射
+                        expected_renamed_files = {}
+                        for log in rename_logs:
+                            # 格式：重命名: 旧名 → 新名
+                            match = re.search(r'重命名: (.*?) → (.+?)($|\s|，|失败)', log)
+                            if match:
+                                old_name = match.group(1).strip()
+                                expected_new_name = match.group(2).strip()
+                                expected_renamed_files[old_name] = expected_new_name
+
+                        # 获取文件列表，只添加重命名的文件
+                        fresh_dir_file_list = account.ls_dir(account.savepath_fid[savepath])
+
+                        # 检查是否是保持原目录结构模式
+                        auto_extract_mode = task.get("auto_extract_archive", "disabled")
+                        keep_structure = "keep_structure" in auto_extract_mode if account._is_auto_extract_enabled(auto_extract_mode) else False
+                        # 获取自动解压的子目录列表，用于过滤根目录中的文件
+                        auto_extract_subdirs = task.get("_auto_extract_subdirs") or []
+                        auto_extract_subdir_names = set()
+                        for subdir_path in auto_extract_subdirs:
+                            subdir_name = subdir_path.lstrip("/")
+                            auto_extract_subdir_names.add(subdir_name)
+                    
+                        # 如果是保持原目录结构模式，获取子目录下的所有文件fid和文件名，用于过滤
+                        subdir_file_fids = set()
+                        subdir_file_names = set()  # 同时记录文件名，用于双重检查
+                        # 递归获取所有子目录中的文件（包括嵌套子目录）
+                        def get_all_subdir_files(subdir_fid, subdir_name):
+                            """递归获取子目录及其所有子目录中的文件"""
+                            all_files = []
+                            try:
+                                subdir_files = account.ls_dir(subdir_fid)
+                                for subdir_file in subdir_files:
+                                    if subdir_file.get("dir", False):
+                                        # 递归处理子目录
+                                        sub_subdir_path = f"{subdir_name}/{subdir_file['file_name']}"
+                                        sub_subdir_full_path = f"{savepath}/{sub_subdir_path}"
+                                        if sub_subdir_full_path in account.savepath_fid:
+                                            sub_subdir_fid = account.savepath_fid[sub_subdir_full_path]
+                                            all_files.extend(get_all_subdir_files(sub_subdir_fid, sub_subdir_path))
+                                    else:
+                                        all_files.append(subdir_file)
+                            except Exception:
+                                pass
+                            return all_files
+                    
+                        if keep_structure and auto_extract_subdir_names:
+                            for subdir_name in auto_extract_subdir_names:
+                                subdir_full_path = f"{savepath}/{subdir_name}"
+                                if subdir_full_path in account.savepath_fid:
+                                    subdir_fid = account.savepath_fid[subdir_full_path]
+                                    try:
+                                        all_subdir_files = get_all_subdir_files(subdir_fid, subdir_name)
+                                        for subdir_file in all_subdir_files:
+                                            subdir_file_fids.add(subdir_file["fid"])
+                                            subdir_file_names.add(subdir_file["file_name"])
+                                    except Exception:
+                                        pass
+                    
+                        # 扁平化模式下，需要识别所有转存的文件（包括未重命名的）
+                        flat_mode = not keep_structure and account._is_auto_extract_enabled(auto_extract_mode)
+                        current_time = int(time.time())
+                        time_threshold = 600  # 10分钟 = 600秒
+
+                        # 添加实际存在的文件到树中
+                        for file in fresh_dir_file_list:
+                            if not file["dir"]:  # 只处理文件
+                                # 如果是保持原目录结构模式，检查文件是否在子目录中
+                                # 使用双重检查：fid匹配和文件名匹配
+                                if keep_structure:
+                                    file_in_subdir = False
+                                    if file.get("fid") in subdir_file_fids:
+                                        file_in_subdir = True
+                                    elif file["file_name"] in subdir_file_names:
+                                        # 即使fid不匹配，如果文件名在子目录中，也可能是同一个文件（重命名后）
+                                        file_in_subdir = True
+                                
+                                    if file_in_subdir:
+                                        # 文件在子目录中，不应该添加到根目录
+                                        continue
+                            
+                                # 检查这个文件是否是当次转存的文件
+                                is_transferred_file = False
+                                check_method = None
+
+                                # 方法1：检查文件名是否在实际重命名结果中
+                                if file["file_name"] in actual_file_names.values():
+                                    is_transferred_file = True
+                                    check_method = "method1_actual_names"
+
+                                # 方法2：检查文件名是否在预期重命名结果中（用于重命名失败的情况）
+                                elif file["file_name"] in expected_renamed_files.values():
+                                    is_transferred_file = True
+                                    check_method = "method2_expected_values"
+
+                                # 方法3：检查文件名是否是原始文件名（重命名失败保持原名）
+                                elif file["file_name"] in expected_renamed_files.keys():
+                                    is_transferred_file = True
+                                    check_method = "method3_expected_keys"
+                            
+                                # 方法4：扁平化模式下，检查文件是否是最近创建的（可能是转存的文件）
+                                elif flat_mode:
+                                    file_updated_at = file.get("updated_at", 0)
+                                    # 处理毫秒级时间戳
+                                    if file_updated_at > 4102444800:  # 2100年的时间戳
+                                        file_updated_at = file_updated_at / 1000
+                                    if file_updated_at > 0:
+                                        time_diff = current_time - int(file_updated_at)
+                                        if time_diff < time_threshold:
+                                            is_transferred_file = True
+                                            check_method = "method4_recent_file"
+
+                                if is_transferred_file:
+                                    new_tree.create_node(
+                                        file["file_name"],  # 使用实际存在的文件名
+                                        file["fid"],
+                                        parent="root",
+                                        data={
+                                            "is_dir": False,
+                                            "path": f"{savepath}/{file['file_name']}",
+                                        },
+                                    )
+                    
+                        # 如果树的大小大于1（有文件），则设置为新的Tree对象
+                        if new_tree.size() > 1:
+                            is_new_tree = new_tree
+            
+                # 添加生成文件树的功能（无论是否是顺序命名模式）
+                # 如果is_new_tree返回了Tree对象，则打印文件树
+                if is_new_tree and isinstance(is_new_tree, Tree) and is_new_tree.size() > 1:
+                    # 获取所有文件（非目录）节点
+                    file_nodes = [node for node in is_new_tree.all_nodes_itr() if node.data.get("is_dir") == False]
+                
+                    # 如果是保持原目录结构模式，在开始处理文件节点之前，先过滤掉子目录中的文件
+                    auto_extract_mode_prefilter = task.get("auto_extract_archive", "disabled")
+                    keep_structure_prefilter = "keep_structure" in auto_extract_mode_prefilter if account._is_auto_extract_enabled(auto_extract_mode_prefilter) else False
+                    auto_extract_subdirs_prefilter = task.get("_auto_extract_subdirs") or []
+                
+                    if keep_structure_prefilter and auto_extract_subdirs_prefilter:
+                        # 获取所有子目录中的文件名（递归）
+                        savepath_prefilter = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
+                        subdir_file_names_prefilter = set()
+                    
+                        def get_all_subdir_files_prefilter(subdir_fid, subdir_name):
+                            """递归获取子目录及其所有子目录中的文件"""
+                            all_files = []
+                            try:
+                                subdir_files = account.ls_dir(subdir_fid)
+                                for subdir_file in subdir_files:
+                                    if subdir_file.get("dir", False):
+                                        sub_subdir_path = f"{subdir_name}/{subdir_file['file_name']}"
+                                        sub_subdir_full_path = f"{savepath_prefilter}/{sub_subdir_path}"
+                                        if sub_subdir_full_path in account.savepath_fid:
+                                            sub_subdir_fid = account.savepath_fid[sub_subdir_full_path]
+                                            all_files.extend(get_all_subdir_files_prefilter(sub_subdir_fid, sub_subdir_path))
+                                    else:
+                                        all_files.append(subdir_file)
+                            except Exception:
+                                pass
+                            return all_files
+                    
+                        for subdir_path in auto_extract_subdirs_prefilter:
+                            subdir_name = subdir_path.lstrip("/")
+                            subdir_full_path = f"{savepath_prefilter}/{subdir_name}"
+                            if subdir_full_path in account.savepath_fid:
+                                subdir_fid = account.savepath_fid[subdir_full_path]
+                                try:
+                                    all_subdir_files = get_all_subdir_files_prefilter(subdir_fid, subdir_name)
+                                    for subdir_file in all_subdir_files:
+                                        subdir_file_names_prefilter.add(subdir_file["file_name"])
+                                except Exception:
+                                    pass
+                    
+                        # 过滤掉子目录中的文件
+                        filtered_file_nodes = []
+                    
+                        for node in file_nodes:
+                            file_name = remove_file_icons(node.tag)
+                            if file_name not in subdir_file_names_prefilter:
+                                filtered_file_nodes.append(node)
+                    
+                        file_nodes = filtered_file_nodes
+                
+                    # 创建一个映射列表，包含需要显示的文件名
+                    display_files = []
+                
+                    # 检查是否有更新目录，并获取目录下的文件
+                    update_subdir = task.get("update_subdir")
+                
+                    # 如果有设置更新目录，查找对应目录下的文件
+                    if update_subdir:
+                        # 检查文件树中是否有更新目录的节点
+                        update_dir_nodes = []
+                        update_subdir_files = []
+                    
+                        # 遍历所有节点，查找对应的目录节点
+                        for node in is_new_tree.all_nodes_itr():
+                            if node.data.get("is_dir", False) and node.tag.lstrip("📁") == update_subdir:
+                                update_dir_nodes.append(node)
+                    
+                        # 如果找到更新目录节点，收集其子节点
+                        if update_dir_nodes:
+                            for dir_node in update_dir_nodes:
+                                # 获取目录节点下的所有文件子节点
+                                for node in is_new_tree.all_nodes_itr():
+                                    if (not node.data.get("is_dir", False) and 
+                                        node.predecessor == dir_node.identifier):
+                                        update_subdir_files.append(node)
+                
+                    # 按文件名排序
+                    # 启用「更新目录」时走下方与正则相同的目录树构建逻辑，避免仅扁平列出根目录文件
+                    if is_special_sequence and not task.get("update_subdir"):
+                        # 对于顺序命名模式，直接使用文件树中的实际文件名
+                        if rename_logs:
+                            # 直接显示文件树中的实际文件名（已经是重命名后的结果）
+                            # 按照文件名中的序号进行排序
+                            def extract_sequence_number(node):
+                                filename = remove_file_icons(node.tag)
+                                # 尝试从文件名中提取序号，如 "乘风2025 - S06E01.flac" -> 1
+                                import re
+                                match = re.search(r'E(\d+)', filename)
+                                if match:
+                                    return int(match.group(1))
+                                # 如果没有找到E序号，尝试其他模式
+                                match = re.search(r'(\d+)', filename)
+                                if match:
+                                    return int(match.group(1))
+                                return 0
+
+                            # 按序号排序
+                            sorted_nodes = sorted(file_nodes, key=extract_sequence_number)
+
+                            for node in sorted_nodes:
+                                # 获取实际文件名（去除已有图标）
+                                actual_filename = remove_file_icons(node.tag)
+                                # 获取适当的图标
+                                icon = get_file_icon(actual_filename, is_dir=node.data.get("is_dir", False))
+                                # 添加到显示列表
+                                display_files.append((f"{icon} {actual_filename}", node))
+                        else:
+                            # 如果没有重命名日志，使用原来的顺序命名逻辑
+                            if task.get("use_sequence_naming") and task.get("sequence_naming"):
+                                # 顺序命名模式预览
+                                sequence_pattern = task["sequence_naming"]
+                            
+                                # 对于每个文件，生成其重命名后的名称
+                                for i, node in enumerate(file_nodes):
+                                    # 提取序号（从1开始）
+                                    file_num = i + 1
+                                    orig_filename = remove_file_icons(node.tag)
+                                    new_filename = build_sequence_naming_filename(
+                                        sequence_pattern, file_num, orig_filename
+                                    )
+                                    # 获取适当的图标
+                                    icon = get_file_icon(orig_filename, is_dir=node.data.get("is_dir", False))
+                                    # 添加到显示列表
+                                    display_files.append((f"{icon} {new_filename}", node))
+                            
+                                # 按数字排序
+                                display_files.sort(key=lambda x: int(os.path.splitext(remove_file_icons(x[0]))[0]) if os.path.splitext(remove_file_icons(x[0]))[0].isdigit() else float('inf'))
+                            # 对于剧集命名模式
+                            elif task.get("use_episode_naming") and task.get("episode_naming"):
+                                # 从重命名日志提取新旧文件名 (备用)
+                                renamed_files = {}
+                                for log in rename_logs:
+                                    # 格式：重命名: 旧名 → 新名
+                                    match = re.search(r'重命名: (.*?) → (.+?)($|\s|，|失败)', log)
+                                    if match:
+                                        old_name = match.group(1).strip()
+                                        new_name = match.group(2).strip()
+                                        renamed_files[old_name] = new_name
+                            
+                                # 使用已知的剧集命名模式来生成新文件名
+                                episode_pattern = task["episode_naming"]
+                            
+                                # 创建剧集号提取函数
+                                def extract_episode_number_local(filename):
+                                    # 使用全局的统一提取函数
+                                    return extract_episode_number(filename, episode_patterns=account.episode_patterns)
+                            
+                                # 只显示重命名的文件
+                                for node in file_nodes:
+                                    # 获取原始文件名（去除已有图标）
+                                    orig_filename = remove_file_icons(node.tag)
+                                    # 检查此文件是否在重命名日志中
+                                    if orig_filename in renamed_files:
+                                        # 使用重命名后的文件名
+                                        new_filename = renamed_files[orig_filename]
+                                        # 获取适当的图标
+                                        icon = get_file_icon(new_filename, is_dir=node.data.get("is_dir", False))
+                                        # 添加到显示列表
+                                        display_files.append((f"{icon} {new_filename}", node))
+                    
+                        # 如果没有找到任何文件要显示，使用原始文件名
+                        if not display_files:
+                            for node in sorted(file_nodes, key=lambda node: node.tag):
+                                # 获取原始文件名（去除已有图标）
+                                orig_filename = remove_file_icons(node.tag)
+                                # 优先使用存储在data中的图标，否则重新计算
+                                icon = node.data.get("icon") if node.data else get_file_icon(orig_filename, is_dir=node.data.get("is_dir", False) if node.data else False)
+                                display_files.append((f"{icon} {orig_filename}", node))
+                    else:
+                        # 其他模式：显示原始文件名
+                        display_files = []
+                        # 获取所有节点（包括目录节点）
+                        all_nodes = [node for node in is_new_tree.all_nodes_itr()]
+                    
+                        # 获取保存路径的最后一部分目录名（如"/测试/魔法"取"魔法"）
+                        save_path_basename = os.path.basename(task.get("savepath", "").rstrip("/"))
+                    
+                        # 创建一个保存目录结构的字典
+                        dir_structure = {"root": []}
+                    
+                        # 首先处理所有目录节点，构建目录结构
+                        dir_nodes = [node for node in all_nodes if node.data and node.data.get("is_dir", False) and node.identifier != "root"]
+                    
+                        # 如果有设置更新目录但在树中没找到，尝试查找目录
+                        update_dir_node = None
+                        if update_subdir:
+                            for node in dir_nodes:
+                                name = node.tag.lstrip("📁")
+                                if name == update_subdir:
+                                    update_dir_node = node
+                                    break
+                        
+                            # 如果树中没有找到更新目录节点，但设置了更新目录，尝试单独处理
+                            if not update_dir_node:
+                                savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
+                                update_subdir_path = f"{savepath}/{update_subdir}"
+                            
+                                # 检查更新目录是否存在于账户的目录缓存中
+                                if update_subdir_path in account.savepath_fid:
+                                    # 获取此目录下的文件，单独处理显示
+                                    try:
+                                        update_subdir_fid = account.savepath_fid[update_subdir_path]
+                                        update_subdir_files = account.ls_dir(update_subdir_fid)
+                                    
+                                        # 如果目录存在但没有在文件树中，这可能是首次执行的情况
+                                        # 添加一个虚拟目录节点到树中
+                                        class VirtualDirNode:
+                                            def __init__(self, name, dir_id):
+                                                self.tag = f"📁{name}"
+                                                self.identifier = dir_id
+                                                self.data = {"is_dir": True}
+                                    
+                                        # 创建虚拟目录节点
+                                        update_dir_node = VirtualDirNode(update_subdir, f"virtual_{update_subdir}")
+                                        dir_nodes.append(update_dir_node)
+                                    
+                                        # 为每个文件创建虚拟节点
+                                        virtual_file_nodes = []
+                                        for file in update_subdir_files:
+                                            if not file.get("dir", False):
+                                                class VirtualFileNode:
+                                                    def __init__(self, name, file_id, dir_id):
+                                                        self.tag = name
+                                                        self.identifier = file_id
+                                                        self.predecessor = dir_id
+                                                        self.data = {"is_dir": False}
+                                            
+                                                # 创建虚拟文件节点，关联到虚拟目录
+                                                virtual_node = VirtualFileNode(
+                                                    file["file_name"], 
+                                                    f"virtual_file_{file['fid']}", 
+                                                    update_dir_node.identifier
+                                                )
+                                                virtual_file_nodes.append(virtual_node)
+                                    
+                                        # 将虚拟文件节点添加到all_nodes
+                                        if virtual_file_nodes:
+                                            all_nodes.extend(virtual_file_nodes)
+                                    except Exception as e:
+                                        print(f"获取更新目录信息时出错: {str(e)}")
+                    
+                        # 恢复目录结构构建
+                        for node in sorted(dir_nodes, key=lambda node: node.tag):
+                            # 获取原始文件名（去除已有图标）
+                            orig_filename = node.tag.lstrip("📁")
+                        
+                            # 确保只显示目录名，而不是完整路径
+                            if "/" in orig_filename:
+                                # 只取路径的最后一部分作为显示名
+                                orig_filename = orig_filename.split("/")[-1]
+                        
+                            # 跳过与保存路径目录名相同的目录
+                            if orig_filename == save_path_basename:
+                                continue
+                        
+                            # 获取父节点ID
+                            parent_id = node.predecessor if hasattr(node, 'predecessor') and node.predecessor != "root" else "root"
+                        
+                            # 确保父节点键存在于字典中
+                            if parent_id not in dir_structure:
+                                dir_structure[parent_id] = []
+                        
+                            # 添加目录节点到结构中
+                            dir_structure[parent_id].append({
+                                "id": node.identifier,
+                                "name": f"📁{orig_filename}",
+                                "is_dir": True
+                            })
+                        
+                            # 为该目录创建一个空列表，用于存放其子项
+                            dir_structure[node.identifier] = []
+                    
+                        # 然后处理所有文件节点和虚拟文件节点
+                        all_file_nodes = [node for node in all_nodes if hasattr(node, 'data') and not node.data.get("is_dir", False)]
+                    
+                        for node in sorted(all_file_nodes, key=lambda node: node.tag):
+                            # 获取原始文件名（去除已有图标）
+                            orig_filename = remove_file_icons(node.tag)
+                            # 添加适当的图标
+                            icon = get_file_icon(orig_filename, is_dir=False)
+                        
+                            # 获取父节点ID
+                            parent_id = node.predecessor if hasattr(node, 'predecessor') and node.predecessor != "root" else "root"
+                        
+                            # 确保父节点键存在于字典中
+                            if parent_id not in dir_structure:
+                                dir_structure[parent_id] = []
+                        
+                            # 添加文件节点到结构中
+                            dir_structure[parent_id].append({
+                                "id": node.identifier,
+                                "name": f"{icon} {orig_filename}",
+                                "is_dir": False
+                            })
+                
+                    # 添加成功通知，带文件数量图标
+                    # 这个通知会在下面的新逻辑中添加，这里注释掉
+                    # add_notify(f"✅《{task['taskname']}》新增文件:")
+                    # add_notify(f"/{task['savepath']}")
+                
+                    # 移除调试信息
+                    # 获取更新目录名称
+                    update_subdir = task.get("update_subdir")
+                
+                    # 创建一个列表来存储所有匹配的更新目录节点及其文件
+                    update_dir_nodes = []
+                    files_by_dir = {}
+                    # 默认根目录
+                    files_by_dir["root"] = []
+                
+                    # 查找所有匹配的更新目录节点
+                    dir_nodes = [node for node in is_new_tree.all_nodes_itr() if node.data.get("is_dir") == True and node.identifier != "root"]
+                    if update_subdir:
+                        for node in dir_nodes:
+                            dir_name = node.tag.lstrip("📁")
+                            # 使用正则表达式匹配目录名
+                            if re.search(update_subdir, dir_name):
+                                update_dir_nodes.append(node)
+                                # 为每个匹配的目录创建空文件列表
+                                files_by_dir[node.identifier] = []
+                
+                    # 如果是保持原目录结构模式，获取子目录文件列表用于过滤（递归获取所有子目录）
+                    auto_extract_mode_display = task.get("auto_extract_archive", "disabled")
+                    keep_structure_display = "keep_structure" in auto_extract_mode_display if account._is_auto_extract_enabled(auto_extract_mode_display) else False
+                    auto_extract_subdirs_display = task.get("_auto_extract_subdirs") or []
+                    subdir_file_names_display = set()
+                    # 递归获取所有子目录中的文件（包括嵌套子目录）
+                    def get_all_subdir_files_display(subdir_fid, subdir_name):
+                        """递归获取子目录及其所有子目录中的文件"""
+                        all_files = []
+                        try:
+                            subdir_files = account.ls_dir(subdir_fid)
+                            for subdir_file in subdir_files:
+                                if subdir_file.get("dir", False):
+                                    # 递归处理子目录
+                                    sub_subdir_path = f"{subdir_name}/{subdir_file['file_name']}"
+                                    sub_subdir_full_path = f"{savepath_display}/{sub_subdir_path}"
+                                    if sub_subdir_full_path in account.savepath_fid:
+                                        sub_subdir_fid = account.savepath_fid[sub_subdir_full_path]
+                                        all_files.extend(get_all_subdir_files_display(sub_subdir_fid, sub_subdir_path))
+                                else:
+                                    all_files.append(subdir_file)
+                        except Exception:
+                            pass
+                        return all_files
+                
+                    if keep_structure_display and auto_extract_subdirs_display:
+                        savepath_display = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
+                        for subdir_path in auto_extract_subdirs_display:
+                            subdir_name = subdir_path.lstrip("/")
+                            subdir_full_path = f"{savepath_display}/{subdir_name}"
+                            if subdir_full_path in account.savepath_fid:
+                                subdir_fid = account.savepath_fid[subdir_full_path]
+                                try:
+                                    all_subdir_files = get_all_subdir_files_display(subdir_fid, subdir_name)
+                                    for subdir_file in all_subdir_files:
+                                        subdir_file_names_display.add(subdir_file["file_name"])
+                                except Exception:
+                                    pass
+                
+                    # 从文件的路径信息中提取父目录
+                    for node in file_nodes:
+                        # 如果是保持原目录结构模式，检查文件是否在子目录中
+                        if keep_structure_display:
+                            file_name = remove_file_icons(node.tag)
+                            if file_name in subdir_file_names_display:
+                                # 文件在子目录中，不应该添加到根目录，跳过
+                                continue
+                    
+                        if hasattr(node, 'data') and node.data and 'path' in node.data:
+                            path = node.data['path']
+                            path_parts = path.strip('/').split('/')
+                        
+                            # 确定文件应该属于哪个目录
+                            if len(path_parts) > 1 and update_subdir:
+                                # 获取保存路径
+                                save_path = task.get("savepath", "").rstrip("/")
+                                save_path_parts = save_path.split("/")
+                                save_path_basename = save_path_parts[-1] if save_path_parts else ""
+                            
+                                # 去除路径中的保存路径部分，只保留相对路径
+                                # 首先查找保存路径在完整路径中的位置
+                                relative_path_start = 0
+                                for i, part in enumerate(path_parts):
+                                    if i < len(path_parts) - 1 and part == save_path_basename:
+                                        relative_path_start = i + 1
+                                        break
+                            
+                                # 提取相对路径部分，不含文件名
+                                relative_path_parts = path_parts[relative_path_start:-1]
+                            
+                                # 如果没有相对路径部分（直接在根目录下的文件）
+                                if not relative_path_parts:
+                                    # 如果是保持原目录结构模式，检查文件是否在子目录中
+                                    if keep_structure_display:
+                                        file_name_check = remove_file_icons(node.tag)
+                                        if file_name_check in subdir_file_names_display:
+                                            # 文件在子目录中，不应该添加到根目录，跳过
+                                            continue
+                                    files_by_dir["root"].append(node)
+                                    continue
+                                
+                                # 检查第一级子目录是否是更新目录之一
+                                first_level_dir = relative_path_parts[0]
+                                parent_found = False
+                            
+                                for dir_node in update_dir_nodes:
+                                    dir_name = dir_node.tag.lstrip("📁")
+                                    # 只看第一级目录是否匹配更新目录规则
+                                    if dir_name == first_level_dir:
+                                        # 文件属于此更新目录，直接添加到对应目录下
+                                        files_by_dir[dir_node.identifier].append(node)
+                                        parent_found = True
+                                    
+                                        # 为了在树显示中定位该文件，设置完整路径信息
+                                        if len(relative_path_parts) > 1:
+                                            # 如果是多级嵌套目录，设置嵌套路径标记
+                                            node.nested_path = "/".join(relative_path_parts[1:])
+                                        break
+                            
+                                if not parent_found:
+                                    # 尝试检查文件的直接父目录
+                                    parent_dir_name = path_parts[-2]
+                                    for dir_node in update_dir_nodes:
+                                        dir_name = dir_node.tag.lstrip("📁")
+                                        if parent_dir_name == dir_name:
+                                            files_by_dir[dir_node.identifier].append(node)
+                                            parent_found = True
+                                            break
+                                
+                                    if not parent_found:
+                                        # 如果没有找到匹配的父目录，将文件添加到根目录
+                                        # 如果是保持原目录结构模式，检查文件是否在子目录中
+                                        if keep_structure_display:
+                                            file_name_check = remove_file_icons(node.tag)
+                                            if file_name_check in subdir_file_names_display:
+                                                # 文件在子目录中，不应该添加到根目录，跳过
+                                                continue
+                                        files_by_dir["root"].append(node)
+                            else:
+                                # 文件属于根目录
+                                # 如果是保持原目录结构模式，检查文件是否在子目录中
+                                if keep_structure_display:
+                                    file_name_check = remove_file_icons(node.tag)
+                                    if file_name_check in subdir_file_names_display:
+                                        # 文件在子目录中，不应该添加到根目录，跳过
+                                        continue
+                                files_by_dir["root"].append(node)
+                        else:
+                            # 没有路径信息，默认添加到根目录
+                            # 如果是保持原目录结构模式，检查文件是否在子目录中
+                            if keep_structure_display:
+                                file_name_check = remove_file_icons(node.tag)
+                                if file_name_check in subdir_file_names_display:
+                                    # 文件在子目录中，不应该添加到根目录，跳过
+                                    continue
+                            files_by_dir["root"].append(node)
+                
+                    # 处理自动解压的文件夹（保持原目录结构模式）
+                    # 检查是否有自动解压的文件夹需要添加到文件树中
+                    auto_extract_subdirs = task.get("_auto_extract_subdirs") or []
+                    if auto_extract_subdirs:
+                        savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
+                        if savepath in account.savepath_fid:
+                            savepath_fid = account.savepath_fid[savepath]
+                        
+                            # 递归获取文件夹内容的辅助函数
+                            def get_extracted_folder_contents(folder_fid, folder_name, relative_path=""):
+                                """递归获取解压文件夹内的所有文件和子目录"""
+                                try:
+                                    folder_contents = account.ls_dir(folder_fid)
+                                    files = []
+                                    dirs = []
+                                
+                                    for item in folder_contents:
+                                        item_name = item["file_name"]
+                                        item_fid = item["fid"]
+                                        item_is_dir = item.get("dir", False)
+                                    
+                                        # 构建相对路径
+                                        if relative_path:
+                                            item_relative_path = f"{relative_path}/{item_name}"
+                                        else:
+                                            item_relative_path = item_name
+                                    
+                                        if item_is_dir:
+                                            # 递归获取子目录内容
+                                            sub_contents = get_extracted_folder_contents(item_fid, item_name, item_relative_path)
+                                            dirs.append({
+                                                "name": item_name,
+                                                "fid": item_fid,
+                                                "relative_path": item_relative_path,
+                                                "contents": sub_contents
+                                            })
+                                        else:
+                                            # 添加文件
+                                            files.append({
+                                                "name": item_name,
+                                                "fid": item_fid,
+                                                "relative_path": item_relative_path,
+                                                "size": item.get("size", 0),
+                                                "obj_category": item.get("obj_category", "default")
+                                            })
+                                
+                                    return {"files": files, "dirs": dirs}
+                                except Exception as e:
+                                    print(f"⚠️ 获取解压文件夹内容失败（{folder_name}）: {e}")
+                                    return {"files": [], "dirs": []}
+                        
+                            # 为每个解压文件夹创建虚拟节点并添加到文件树
+                            for subdir_path in auto_extract_subdirs:
+                                try:
+                                    # subdir_path 格式为 "/文件夹名"
+                                    subdir_name = subdir_path.lstrip("/")
+                                    subdir_full_path = f"{savepath}/{subdir_name}"
+                                
+                                    # 获取文件夹的 fid
+                                    if subdir_full_path in account.savepath_fid:
+                                        subdir_fid = account.savepath_fid[subdir_full_path]
+                                    
+                                        # 创建虚拟目录节点
+                                        class VirtualExtractedDirNode:
+                                            def __init__(self, name, dir_id, relative_path=""):
+                                                self.tag = f"📁{name}"
+                                                self.identifier = f"extracted_dir_{dir_id}"
+                                                self.data = {
+                                                    "is_dir": True,
+                                                    "fid": dir_id,
+                                                    "relative_path": relative_path
+                                                }
+                                    
+                                        # 创建解压文件夹的虚拟节点
+                                        extracted_dir_node = VirtualExtractedDirNode(subdir_name, subdir_fid, subdir_name)
+                                    
+                                        # 如果设置了 update_subdir，检查是否匹配
+                                        if update_subdir:
+                                            if re.search(update_subdir, subdir_name):
+                                                # 匹配更新目录规则，添加到更新目录列表
+                                                if extracted_dir_node.identifier not in [n.identifier for n in update_dir_nodes]:
+                                                    update_dir_nodes.append(extracted_dir_node)
+                                                    files_by_dir[extracted_dir_node.identifier] = []
+                                        else:
+                                            # 没有设置 update_subdir，添加到更新目录列表
+                                            if extracted_dir_node.identifier not in [n.identifier for n in update_dir_nodes]:
+                                                update_dir_nodes.append(extracted_dir_node)
+                                                files_by_dir[extracted_dir_node.identifier] = []
+                                    
+                                        # 递归获取文件夹内容
+                                        folder_contents = get_extracted_folder_contents(subdir_fid, subdir_name, subdir_name)
+                                    
+                                        # 创建虚拟文件节点的辅助函数
+                                        def create_virtual_file_node(file_info, parent_dir_id, relative_path=""):
+                                            """创建虚拟文件节点"""
+                                            class VirtualExtractedFileNode:
+                                                def __init__(self, name, file_id, parent_dir_id_param, relative_path=""):
+                                                    file_icon = get_file_icon(name, is_dir=False)
+                                                    self.tag = f"{file_icon} {name}"
+                                                    self.identifier = f"extracted_file_{file_id}"
+                                                    self.predecessor = parent_dir_id_param
+                                                    # 构建完整路径
+                                                    if relative_path:
+                                                        full_path = f"{savepath}/{relative_path}"
+                                                    else:
+                                                        full_path = f"{savepath}/{name}"
+                                                    self.data = {
+                                                        "is_dir": False,
+                                                        "fid": file_id,
+                                                        "path": full_path,
+                                                        "relative_path": relative_path
+                                                    }
+                                                    # 如果相对路径包含多级目录，设置嵌套路径
+                                                    if relative_path and "/" in relative_path:
+                                                        path_parts = relative_path.split("/")
+                                                        if len(path_parts) > 1:
+                                                            # 嵌套路径是除了最后一层（文件名）之外的所有路径
+                                                            self.nested_path = "/".join(path_parts[:-1])
+                                        
+                                            return VirtualExtractedFileNode(
+                                                file_info["name"],
+                                                file_info["fid"],
+                                                parent_dir_id,  # 使用外层函数的参数
+                                                relative_path
+                                            )
+                                    
+                                        # 递归添加文件和子目录到文件树
+                                        def add_extracted_contents_to_tree(contents, parent_dir_id, current_relative_path=""):
+                                            """递归添加解压内容到文件树"""
+                                            # 添加文件
+                                            for file_info in contents["files"]:
+                                                # 构建文件的相对路径
+                                                if current_relative_path:
+                                                    file_relative_path = f"{current_relative_path}/{file_info['name']}"
+                                                else:
+                                                    file_relative_path = file_info["name"]
+                                            
+                                                file_node = create_virtual_file_node(
+                                                    file_info,
+                                                    parent_dir_id,
+                                                    file_relative_path
+                                                )
+                                                files_by_dir[parent_dir_id].append(file_node)
+                                        
+                                            # 递归处理子目录
+                                            for dir_info in contents["dirs"]:
+                                                # 创建子目录的虚拟节点
+                                                subdir_node = VirtualExtractedDirNode(
+                                                    dir_info["name"],
+                                                    dir_info["fid"],
+                                                    dir_info["relative_path"]
+                                                )
+                                            
+                                                # 必须先初始化 files_by_dir，否则递归内 append 会 KeyError
+                                                if subdir_node.identifier not in files_by_dir:
+                                                    files_by_dir[subdir_node.identifier] = []
+                                            
+                                                # 如果设置了 update_subdir，检查子目录是否匹配
+                                                if update_subdir:
+                                                    if re.search(update_subdir, dir_info["name"]):
+                                                        # 匹配更新目录规则，添加到更新目录列表
+                                                        if subdir_node.identifier not in [n.identifier for n in update_dir_nodes]:
+                                                            update_dir_nodes.append(subdir_node)
+                                            
+                                                # 递归添加子目录内容
+                                                add_extracted_contents_to_tree(
+                                                    dir_info["contents"],
+                                                    subdir_node.identifier,
+                                                    dir_info["relative_path"]
+                                                )
+                                    
+                                        # 添加解压文件夹的内容到文件树
+                                        add_extracted_contents_to_tree(folder_contents, extracted_dir_node.identifier)
+                                    
+                                except Exception as e:
+                                    print(f"⚠️ 处理解压文件夹失败（{subdir_path}）: {e}")
+                
+                    # 排序函数，使用文件节点作为输入
+                    def sort_nodes(nodes):
+                        return sorted(nodes, key=lambda node: sort_file_by_name(remove_file_icons(node.tag)))
+                
+                    # 初始化最终显示文件的字典
+                    final_display_files = {
+                        "root": [],
+                        "subdirs": {}
+                    }
+                
+                    # 创建集合来跟踪当次新增的文件和文件夹
+                    current_added_files = set()
+                    current_added_dirs = set()
+                
+                    # 跟踪子目录和根目录是否有新增文件
+                    has_update_in_root = False
+                    has_update_in_subdir = False
+                
+                    # 记录是否是首次执行
+                    is_first_run = True
+                    if task.get("last_run_time"):
+                        is_first_run = False
+                
+                    # 先检查是否有新增的目录
+                    for dir_node in dir_nodes:
+                        dir_name = dir_node.tag.lstrip("📁")
+                    
+                        # 检查是否是解压文件夹的虚拟目录节点（以 extracted_dir_ 开头）
+                        # treelib 节点 identifier 可能为分享 fid（整数），需转为字符串再判断
+                        if str(dir_node.identifier).startswith("extracted_dir_"):
+                            current_added_dirs.add(dir_name)
+                            has_update_in_subdir = True
+                        # 检查是否是指定的更新目录
+                        elif update_subdir and re.search(update_subdir, dir_name):
+                            current_added_dirs.add(dir_name)
+                            has_update_in_subdir = True
+                
+                    # 检查根目录是否有新增文件
+                    root_new_files = []
+                    for node in files_by_dir["root"]:
+                        file_name = remove_file_icons(node.tag)
+                        # 判断是否为新增文件
+                        is_new_file = False
+
+                        # 如果是保持原目录结构模式且该文件来自解压，则不视为“根目录新增文件”
+                        auto_extract_mode_root = task.get("auto_extract_archive", "disabled")
+                        keep_structure_root = "keep_structure" in auto_extract_mode_root if account._is_auto_extract_enabled(auto_extract_mode_root) else False
+                        if keep_structure_root and getattr(node, "data", None) and node.data.get("from_extraction"):
+                            # 这类文件已经通过解压目录结构展示，不应再次作为根目录文件显示
+                            continue
+                    
+                        # 1. 检查是否是解压文件夹的虚拟节点（以 extracted_ 开头）
+                        if str(node.identifier).startswith("extracted_"):
+                            is_new_file = True
+                    
+                        # 2. 检查是否在当前转存的文件列表中
+                        elif hasattr(node, 'data') and 'created_at' in node.data:
+                            current_time = int(time.time())
+                            time_threshold = 600  # 10分钟 = 600秒
+                            if current_time - node.data['created_at'] < time_threshold:
+                                is_new_file = True
+                    
+                        # 3. 节点本身是从当次转存的文件树中获取的
+                        elif hasattr(is_new_tree, 'nodes') and node.identifier in is_new_tree.nodes:
+                            is_new_file = True
+                    
+                        # 4. 首次运行任务时，视为所有文件都是新增的
+                        elif is_first_run:
+                            is_new_file = True
+                    
+                        if is_new_file:
+                            # 如果是保持原目录结构模式，再次检查文件是否在子目录中
+                            auto_extract_mode_final = task.get("auto_extract_archive", "disabled")
+                            keep_structure_final = "keep_structure" in auto_extract_mode_final if account._is_auto_extract_enabled(auto_extract_mode_final) else False
+                            auto_extract_subdirs_final = task.get("_auto_extract_subdirs") or []
+                        
+                            if keep_structure_final and auto_extract_subdirs_final:
+                                # 获取所有子目录中的文件名（递归）
+                                savepath_final = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
+                                subdir_file_names_final = set()
+                            
+                                def get_all_subdir_files_final(subdir_fid, subdir_name):
+                                    """递归获取子目录及其所有子目录中的文件"""
+                                    all_files = []
+                                    try:
+                                        subdir_files = account.ls_dir(subdir_fid)
+                                        for subdir_file in subdir_files:
+                                            if subdir_file.get("dir", False):
+                                                sub_subdir_path = f"{subdir_name}/{subdir_file['file_name']}"
+                                                sub_subdir_full_path = f"{savepath_final}/{sub_subdir_path}"
+                                                if sub_subdir_full_path in account.savepath_fid:
+                                                    sub_subdir_fid = account.savepath_fid[sub_subdir_full_path]
+                                                    all_files.extend(get_all_subdir_files_final(sub_subdir_fid, sub_subdir_path))
+                                            else:
+                                                all_files.append(subdir_file)
+                                    except Exception:
+                                        pass
+                                    return all_files
+                            
+                                for subdir_path in auto_extract_subdirs_final:
+                                    subdir_name = subdir_path.lstrip("/")
+                                    subdir_full_path = f"{savepath_final}/{subdir_name}"
+                                    if subdir_full_path in account.savepath_fid:
+                                        subdir_fid = account.savepath_fid[subdir_full_path]
+                                        try:
+                                            all_subdir_files = get_all_subdir_files_final(subdir_fid, subdir_name)
+                                            for subdir_file in all_subdir_files:
+                                                subdir_file_names_final.add(subdir_file["file_name"])
+                                        except Exception:
+                                            pass
+                            
+                                # 如果文件在子目录中，跳过添加到根目录
+                                if file_name in subdir_file_names_final:
+                                    continue
+                        
+                            root_new_files.append(node)
+                            current_added_files.add(file_name)
+                            has_update_in_root = True
+                        
+                            # 记录到最终显示的文件列表中
+                            final_display_files["root"].append(node)
+                
+                    # 创建多目录下的更新文件字典
+                    subdir_new_files = {}
+                
+                    # 首次运行时，记录哪些子目录是新添加的
+                    new_added_dirs = set()
+                
+                    # 对每个已识别的更新目录，检查是否有新文件
+                    for dir_node in update_dir_nodes:
+                        dir_name = dir_node.tag.lstrip("📁")
+                        dir_id = dir_node.identifier
+                        dir_files = files_by_dir.get(dir_id, [])
+                    
+                        # 初始化该目录的新文件列表
+                        subdir_new_files[dir_id] = []
+                    
+                        # 首次运行时，记录所有符合更新目录规则的目录
+                        if is_first_run:
+                            new_added_dirs.add(dir_name)
+                            has_update_in_subdir = True
+                    
+                        # 检查该目录下的文件是否是新文件
+                        for file_node in dir_files:
+                            file_name = remove_file_icons(file_node.tag)
+                            # 判断是否为新增文件
+                            is_new_file = False
+                        
+                            # 1. 检查是否是解压文件夹的虚拟节点（以 extracted_ 开头）
+                            if str(file_node.identifier).startswith("extracted_"):
+                                is_new_file = True
+                        
+                            # 2. 检查是否在当前转存的文件列表中
+                            elif hasattr(file_node, 'data') and 'created_at' in file_node.data:
+                                current_time = int(time.time())
+                                time_threshold = 600  # 10分钟 = 600秒
+                                if current_time - file_node.data['created_at'] < time_threshold:
+                                    is_new_file = True
+                        
+                            # 3. 节点本身是从当次转存的文件树中获取的
+                            elif hasattr(is_new_tree, 'nodes') and file_node.identifier in is_new_tree.nodes:
+                                is_new_file = True
+                        
+                            # 4. 首次运行任务时，视为所有文件都是新增的
+                            elif is_first_run:
+                                is_new_file = True
+                        
+                            if is_new_file:
+                                subdir_new_files[dir_id].append(file_node)
+                                current_added_files.add(file_name)
+                                has_update_in_subdir = True
+                            
+                                # 记录到最终显示的文件列表中
+                                if dir_id not in final_display_files["subdirs"]:
+                                    final_display_files["subdirs"][dir_id] = []
+                                final_display_files["subdirs"][dir_id].append(file_node)
+                
+                    # 如果已识别的目录中没有新增文件，尝试进一步查找符合update_subdir规则的目录
+                    if update_subdir and not has_update_in_subdir:
+                        savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
+                    
+                        # 获取保存路径下的所有目录
+                        try:
+                            all_dirs = account.ls_dir(account.savepath_fid[savepath])
+                        
+                            # 筛选出符合更新规则的目录
+                            for dir_item in all_dirs:
+                                if dir_item.get("dir", False):
+                                    dir_name = dir_item["file_name"]
+                                    if re.search(update_subdir, dir_name):
+                                        # 检查该目录是否已经处理过
+                                        if not any(node.tag.lstrip("📁") == dir_name for node in update_dir_nodes):
+                                            # 获取目录的文件列表
+                                            update_subdir_path = f"{savepath}/{dir_name}"
+                                            if update_subdir_path in account.savepath_fid:
+                                                try:
+                                                    update_subdir_fid = account.savepath_fid[update_subdir_path]
+                                                    update_subdir_files = account.ls_dir(update_subdir_fid)
+                                                
+                                                    # 创建虚拟目录节点
+                                                    class VirtualDirNode:
+                                                        def __init__(self, name, dir_id):
+                                                            self.tag = f"📁{name}"
+                                                            self.identifier = dir_id
+                                                            self.data = {"is_dir": True}
+                                                
+                                                    # 创建虚拟目录节点
+                                                    virtual_dir_node = VirtualDirNode(dir_name, f"virtual_{dir_name}")
+                                                    update_dir_nodes.append(virtual_dir_node)
+                                                
+                                                    # 初始化新文件列表
+                                                    subdir_new_files[virtual_dir_node.identifier] = []
+                                                
+                                                    # 为每个文件创建虚拟节点
+                                                    for file in update_subdir_files:
+                                                        if not file.get("dir", False):
+                                                            class VirtualFileNode:
+                                                                def __init__(self, name, file_id, dir_id):
+                                                                    self.tag = name
+                                                                    self.identifier = file_id
+                                                                    self.predecessor = dir_id
+                                                                    self.data = {"is_dir": False}
+                                                        
+                                                            # 创建虚拟文件节点，关联到虚拟目录
+                                                            virtual_node = VirtualFileNode(
+                                                                file["file_name"], 
+                                                                f"virtual_file_{file['fid']}", 
+                                                                virtual_dir_node.identifier
+                                                            )
+                                                        
+                                                            # 首次运行时，将所有文件视为新文件
+                                                            if is_first_run:
+                                                                subdir_new_files[virtual_dir_node.identifier].append(virtual_node)
+                                                                has_update_in_subdir = True
+                                                except Exception as e:
+                                                    print(f"获取目录 {dir_name} 文件列表时出错: {str(e)}")
+                        except Exception as e:
+                            print(f"获取目录列表时出错: {str(e)}")
+                
+                    # 对所有目录中的文件进行排序
+                    for dir_id in subdir_new_files:
+                        if subdir_new_files[dir_id]:
+                            subdir_new_files[dir_id] = sort_nodes(subdir_new_files[dir_id])
+                
+                    # 记录本次执行时间
+                    task["last_run_time"] = int(time.time())
+                
+                    # 显示文件树规则:
+                    # 1. 只有根目录有更新：只显示根目录
+                    # 2. 只有子目录有更新：只显示子目录
+                    # 3. 根目录和子目录都有更新：显示两者
+                    # 4. 都没有更新：不显示任何内容
+                
+                    # 如果没有任何更新，不显示任何内容
+                    if not has_update_in_root and not has_update_in_subdir:
+                        # 不添加任何通知
+                        pass
+                    else:
+                        # 添加基本通知
+                        add_notify(f"✅《{task['taskname']}》新增文件:")
+                        savepath = task['savepath']
+                        add_notify(f"{re.sub(r'/{2,}', '/', f'/{savepath}')}")
+                    
+                        # 修正首次运行时对子目录的处理 - 只有在首次运行且有新增的子目录时才显示子目录内容
+                        if has_update_in_root and has_update_in_subdir and is_first_run and len(new_added_dirs) == 0:
+                            # 虽然标记为首次运行，但没有新增子目录，不应展示子目录内容
+                            has_update_in_subdir = False
+                    
+                        # 构建重命名映射（用于更新文件树中的文件名）
+                        rename_mapping = {}
+                        if rename_logs:
+                            for log in rename_logs:
+                                # 格式：重命名: 旧名 → 新名
+                                match = re.search(r'重命名: (.*?) → (.+?)($|\s|，|失败)', log)
+                                if match:
+                                    old_name = match.group(1).strip()
+                                    new_name = match.group(2).strip()
+                                    rename_mapping[old_name] = new_name
+                    
+                        # 构建完整的目录树结构（支持多层级嵌套）
+                        def build_directory_tree():
+                            # 创建目录树结构
+                            dir_tree = {"root": {"dirs": {}, "files": []}}
+                        
+                            # 获取保存路径的最后一部分目录名（用于过滤）
+                            save_path = task.get("savepath", "").rstrip("/")
+                            save_path_parts = save_path.split("/")
+                            save_path_basename = save_path_parts[-1] if save_path_parts else ""
+                        
+                            # 处理所有目录节点
+                            for dir_node in update_dir_nodes:
+                                dir_id = dir_node.identifier
+                                dir_name = dir_node.tag.lstrip("📁")
+                            
+                                # 跳过与保存路径相同的目录
+                                if dir_name == save_path_basename or dir_name == save_path:
+                                    continue
+                                
+                                # 如果目录名包含完整路径，检查是否与保存路径相关
+                                if "/" in dir_name:
+                                    # 检查是否以路径开头
+                                    if dir_name.startswith("/"):
+                                        continue
+                                
+                                    # 检查是否是保存路径或其子路径
+                                    path_parts = dir_name.split("/")
+                                    # 跳过包含保存路径的完整路径
+                                    if any(part == save_path_basename for part in path_parts):
+                                        continue
+                            
+                                # 分割路径，处理可能的多级目录
+                                path_parts = dir_name.split("/")
+                            
+                                # 从根节点开始构建路径
+                                current = dir_tree["root"]
+                            
+                                for i, part in enumerate(path_parts):
+                                    # 跳过空部分和保存路径部分
+                                    if not part or part == save_path_basename:
+                                        continue
+                                    
+                                    if part not in current["dirs"]:
+                                        # 创建新的目录节点
+                                        current["dirs"][part] = {
+                                            "dirs": {},
+                                            "files": [],
+                                            "dir_id": dir_id if i == len(path_parts) - 1 else None
+                                        }
+                                    current = current["dirs"][part]
+                            
+                                # 添加该目录的文件
+                                if dir_id in subdir_new_files:
+                                    # 处理嵌套目录下的文件
+                                    non_nested_files = []
+                                
+                                    for file_node in subdir_new_files[dir_id]:
+                                        file_name = remove_file_icons(file_node.tag)
+                                        if hasattr(file_node, 'nested_path') and file_node.nested_path:
+                                            # 处理嵌套文件
+                                            nested_path_parts = file_node.nested_path.split('/')
+                                        
+                                            # 创建或获取子目录结构
+                                            sub_current = current
+                                            for i, part in enumerate(nested_path_parts):
+                                                if part not in sub_current["dirs"]:
+                                                    # 创建新的子目录结构
+                                                    sub_current["dirs"][part] = {
+                                                        "dirs": {},
+                                                        "files": [],
+                                                        "dir_id": None  # 虚拟目录暂时没有ID
+                                                    }
+                                                sub_current = sub_current["dirs"][part]
+                                        
+                                            # 添加文件到嵌套目录
+                                            sub_current["files"].append(file_node)
+                                        else:
+                                            # 不是嵌套的文件，直接添加到当前目录
+                                            non_nested_files.append(file_node)
+                                
+                                    # 设置当前目录的非嵌套文件
+                                    current["files"] = non_nested_files
+                        
+                            # 添加根目录文件
+                            if has_update_in_root and final_display_files["root"]:
+                                dir_tree["root"]["files"] = final_display_files["root"]
+                        
+                            return dir_tree
+                    
+                        # 递归显示目录树
+                        def display_tree(node, prefix="", depth=0):
+                            # 获取目录和文件列表
+                            dirs = sorted(node["dirs"].items())
+                            files = node.get("files", [])
+                        
+                            # 根目录文件特殊处理（如果路径以"/"开头，检查是否和当前保存路径相关）
+                            save_path = task.get("savepath", "").rstrip("/")
+                            save_path_parts = save_path.split("/")
+                            save_path_basename = save_path_parts[-1] if save_path else ""
+                        
+                            # 过滤目录 - 如果只有根目录有更新，且不是首次运行或没有新增目录，则不显示子目录
+                            if depth == 0 and has_update_in_root and (not has_update_in_subdir or (is_first_run and len(new_added_dirs) == 0)):
+                                # 在根目录级别，如果只有根目录有更新，则过滤掉所有子目录
+                                dirs = []
+                        
+                            # 先过滤掉空的目录，避免影响后续计算
+                            valid_dirs = []
+                            for dir_name, dir_data in dirs:
+                                dir_files = dir_data.get("files", [])
+                                dir_subdirs = dir_data.get("dirs", {})
+                                # 如果目录既没有文件也没有子目录，跳过
+                                if len(dir_files) == 0 and len(dir_subdirs) == 0:
+                                    continue
+                                # 检查目录是否在新增目录列表中或有子文件更新
+                                if is_first_run and dir_name not in new_added_dirs and len(dir_files) == 0:
+                                    continue
+                                valid_dirs.append((dir_name, dir_data))
+                        
+                            # 计算总项数（有效目录+文件）
+                            total_items = len(valid_dirs) + len(files)
+                            current_item = 0
+                        
+                            # 处理目录
+                            for i, (dir_name, dir_data) in enumerate(valid_dirs):
+                                current_item += 1
+                                is_dir_last = current_item == total_items
+                            
+                                # 过滤条件：
+                                # 1. 目录名不为空
+                                # 2. 不是保存路径本身
+                                # 3. 不是以"/"开头的完整路径
+                                # 4. 不是保存路径的基本名称
+                                if (dir_name and 
+                                    dir_name != save_path and
+                                    not dir_name.startswith("/") and
+                                    dir_name != save_path_basename):
+                                
+                                    dir_prefix = prefix + ("└── " if is_dir_last else "├── ")
+                                    add_notify(format_file_display(dir_prefix, "📁", dir_name))
+                                
+                                    # 计算子项的前缀，保持树形结构清晰
+                                    # 第一个缩进标记使用点号，后续使用空格
+                                    if prefix == "":
+                                        # 第一层缩进使用点号开头
+                                        new_prefix = "·   " if is_dir_last else "│   "
+                                    else:
+                                        # 后续层级开头保持前缀不变，尾部添加新的缩进标记
+                                        if is_dir_last:
+                                            new_prefix = prefix + "    "  # 最后一项，空格缩进
+                                        else:
+                                            new_prefix = prefix + "│   "  # 非最后一项，使用竖线
+                                
+                                    # 递归显示子目录
+                                    display_tree(dir_data, new_prefix, depth + 1)
+                        
+                            # 处理文件
+                            sorted_files = sort_nodes(files) if files else []
+
+                            for j, file_node in enumerate(sorted_files):
+                                current_item += 1
+                                is_file_last = current_item == total_items
+                            
+                                # 显示文件
+                                file_prefix = prefix + ("└── " if is_file_last else "├── ")
+                                file_name = remove_file_icons(file_node.tag)
+                                # 关键修复：如果文件被重命名了，使用重命名后的文件名
+                                if file_name in rename_mapping:
+                                    file_name = rename_mapping[file_name]
+                                icon = get_file_icon(file_name, is_dir=False)
+                                notify_text = format_file_display(file_prefix, icon, file_name)
+                                add_notify(notify_text)
+                    
+                        # 构建并显示目录树
+                        if has_update_in_root or has_update_in_subdir:
+                            directory_tree = build_directory_tree()
+                            display_tree(directory_tree["root"])
+                            add_notify("")
+                        
+                        # 处理重命名日志，避免显示不必要的路径信息
+                        # 注意：重命名日志将在文件树显示后统一处理和打印
+                
+                    add_notify("")
+            
+            
+            
+                # 如果是剧集命名模式并且成功进行了重命名，单独显示排序好的文件列表
+                elif is_rename and task.get("use_episode_naming") and task.get("episode_naming"):
+                    # 重新获取文件列表
+                    savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
+                    dir_file_list = account.ls_dir(account.savepath_fid[savepath])
+
+                    # 过滤出非目录的文件
+                    file_nodes = [f for f in dir_file_list if not f["dir"]]
+
                     # 获取实际的文件名映射
                     actual_file_names = account.get_actual_file_names_from_directory(task, rename_logs)
 
-                    # 从重命名日志中提取预期的文件名映射
+                    # 从重命名日志提取预期的新旧文件名映射
+                    expected_renamed_files = {}
+                    for log in rename_logs:
+                        # 格式：重命名: 旧名 → 新名
+                        if "重命名:" in log and " → " in log:
+                            # 先分割出"重命名:"后面的部分
+                            parts = log.split("重命名:", 1)[1].strip()
+                            # 再按箭头分割
+                            if " → " in parts:
+                                old_name, expected_new_name = parts.split(" → ", 1)
+                                # 只处理失败信息，不截断正常文件名
+                                if " 失败，" in expected_new_name:
+                                    expected_new_name = expected_new_name.split(" 失败，")[0]
+                                # 去除首尾空格
+                                old_name = old_name.strip()
+                                expected_new_name = expected_new_name.strip()
+                                expected_renamed_files[old_name] = expected_new_name
+                    
+                    # 确保至少显示实际存在的文件
+                    display_files = []
+
+                    # 添加所有实际存在的转存文件
+                    for old_name in expected_renamed_files.keys():
+                        # 获取实际的文件名
+                        actual_name = actual_file_names.get(old_name, expected_renamed_files[old_name])
+
+                        # 检查文件是否实际存在于目录中
+                        if any(f["file_name"] == actual_name for f in file_nodes):
+                            if actual_name not in display_files:
+                                display_files.append(actual_name)
+                
+                    # 此外，检查是否有新的文件节点（比较节点时间）
+                    if not display_files and is_new_tree and hasattr(is_new_tree, 'nodes'):
+                        # 如果有转存文件树，从中提取文件
+                        tree_nodes = is_new_tree.nodes.values()
+                        for node in tree_nodes:
+                            if hasattr(node, 'data') and not node.data.get('is_dir', False):
+                                file_path = node.data.get('path', '')
+                                if file_path:
+                                    file_name = os.path.basename(file_path)
+                                    if file_name not in display_files:
+                                        display_files.append(file_name)
+                
+                    # 还需要检查是否有打印到控制台的转存文件信息（情况：转存后立即重命名）
+                    # 无论display_files是否为空都执行此代码，确保能提取到重命名的文件
+                    for log in rename_logs:
+                        if "重命名:" in log and " → " in log:
+                            parts = log.split(" → ", 1)
+                            if len(parts) > 1:
+                                new_name = parts[1].strip()
+                                # 过滤掉可能的结束标记，但要确保完整保留文件名
+                                if "\n" in new_name:
+                                    new_name = new_name.split("\n")[0].strip()
+                            
+                                # 只有当文件名包含明确的分隔符时才进行分割
+                                # 例如"黑镜 - S07E02.mkv"不应该被分割
+                                if "，" in new_name:
+                                    new_name = new_name.split("，")[0].strip()
+                                
+                                # 确保不要错误地只提取文件名的一部分（如"黑镜"）
+                                if " " in new_name and "." in new_name:  # 如果包含空格和扩展名
+                                    # 检查这是不是一个完整文件名
+                                    if re.search(r'\.\w+$', new_name):  # 检查是否以扩展名结尾
+                                        # 这是一个完整的文件名，不做进一步分割
+                                        pass
+                                    else:
+                                        # 不是以扩展名结尾，可能需要进一步处理
+                                        new_name = new_name.split(" ")[0].strip()
+                            
+                                if new_name and new_name not in display_files:
+                                    # 额外检查，确保提取的是完整文件名
+                                    if "." in new_name:  # 通常文件名应包含扩展名
+                                        display_files.append(new_name)
+                
+                    # 如果通过重命名和文件树都没找到文件，使用最新时间排序的文件
+                    if not display_files and file_nodes:
+                        # 查找目录中修改时间最新的文件（可能是刚刚转存的）
+                        today = datetime.now().strftime('%Y-%m-%d')
+                        recent_files = []  # 定义并初始化recent_files变量
+                    
+                        # 首先尝试通过修改日期过滤当天的文件
+                        for file in file_nodes:
+                            # 如果有时间戳，转换为日期字符串
+                            if 'updated_at' in file and file['updated_at']:
+                                try:
+                                    # 检查时间戳是否在合理范围内 (1970-2100年)
+                                    timestamp = file['updated_at']
+                                    if timestamp > 4102444800:  # 2100年的时间戳
+                                        # 可能是毫秒级时间戳，尝试转换为秒级
+                                        timestamp = timestamp / 1000
+                                
+                                    # 再次检查时间戳是否在合理范围内
+                                    if 0 < timestamp < 4102444800:
+                                        update_time = datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d')
+                                        if update_time == today:
+                                            recent_files.append(file)
+                                    else:
+                                        print(f"警告: 文件 {file.get('file_name', '未知')} 的时间戳 {file['updated_at']} 超出范围")
+                                except (ValueError, OSError, OverflowError) as e:
+                                    print(f"警告: 处理文件 {file.get('file_name', '未知')} 的时间戳时出错: {e}")
+                    
+                        # 如果没有找到当天的文件，至少显示一个最新的文件
+                        if not recent_files and file_nodes:
+                            # 定义安全的排序键函数
+                            def safe_timestamp_key(x):
+                                try:
+                                    timestamp = x.get('updated_at', 0)
+                                    # 如果时间戳太大，可能是毫秒级时间戳
+                                    if timestamp > 4102444800:  # 2100年的时间戳
+                                        timestamp = timestamp / 1000
+                                    # 再次检查范围
+                                    if timestamp < 0 or timestamp > 4102444800:
+                                        return 0  # 无效时间戳返回0
+                                    return timestamp
+                                except (ValueError, TypeError):
+                                    return 0  # 无效返回0
+                        
+                            try:
+                                # 按修改时间排序，使用安全的排序函数
+                                recent_files = sorted(file_nodes, key=safe_timestamp_key, reverse=True)
+                            except Exception as e:
+                                print(f"警告: 文件排序时出错: {e}")
+                                # 如果排序出错，直接使用原始列表
+                                recent_files = file_nodes
+                    
+                        # 只取第一个作为显示
+                        if recent_files:
+                            try:
+                                display_files.append(recent_files[0]['file_name'])
+                            except (IndexError, KeyError) as e:
+                                print(f"警告: 获取文件名时出错: {e}")
+                                # 如果出错，尝试添加第一个文件（如果有）
+                                if file_nodes:
+                                    try:
+                                        display_files.append(file_nodes[0]['file_name'])
+                                    except (KeyError, IndexError):
+                                        print("警告: 无法获取有效的文件名")
+                
+                    # 添加成功通知 - 修复问题：确保在有文件时添加通知
+                    if display_files:
+                        add_notify(f"✅《{task['taskname']}》新增文件:")
+                        savepath = task['savepath']
+                        add_notify(f"{re.sub(r'/{2,}', '/', f'/{savepath}')}")
+                
+                
+                    # 创建episode_pattern函数用于排序
+                    def extract_episode_number_local(filename):
+                        # 使用全局的统一提取函数，但优先尝试从episode_naming模式中提取
+                        episode_pattern = task["episode_naming"]
+                    
+                        # 优先尝试全局函数提取
+                        ep_num = extract_episode_number(filename)
+                        if ep_num is not None:
+                            return ep_num
+                    
+                        # 如果全局函数无法提取，尝试从episode_naming模式中提取
+                        if "[]" in episode_pattern:
+                            pattern_parts = episode_pattern.split("[]")
+                            if len(pattern_parts) == 2:
+                                prefix, suffix = pattern_parts
+                                if prefix and filename.startswith(prefix):
+                                    number_part = filename[len(prefix):].split(suffix)[0] if suffix else filename[len(prefix):]
+                                    if number_part.isdigit():
+                                        return int(number_part)
+                                    # 尝试转换中文数字
+                                    else:
+                                        arabic_num = chinese_to_arabic(number_part)
+                                        if arabic_num is not None:
+                                            return arabic_num
+                    
+                        # 如果所有方法都失败，返回float('inf')
+                        return float('inf')
+                
+                    # 按剧集号排序
+                    display_files.sort(key=extract_episode_number_local)
+                
+                    # 打印文件列表
+                    for idx, file_name in enumerate(display_files):
+                        prefix = "├── " if idx < len(display_files) - 1 else "└── "
+                        # 查找文件信息用于获取图标
+                        file_info = next((f for f in file_nodes if f["file_name"] == file_name or 
+                                        (f["file_name"] in renamed_files and renamed_files[f["file_name"]] == file_name)), None)
+                        if file_info is None:
+                            # 如果找不到对应信息，可能是已重命名文件，使用默认图标
+                            icon = get_file_icon(file_name, is_dir=False)
+                        else:
+                            icon = get_file_icon(file_name, is_dir=file_info.get("dir", False))
+                        add_notify(format_file_display(prefix, icon, file_name))
+                
+                    # 确保只有在有文件时才添加空行
+                    if display_files:
+                        add_notify("")
+                # 添加正则命名模式的文件树显示逻辑
+                elif is_rename and not is_special_sequence and task.get("pattern") is not None:
+                    # 重新获取文件列表
+                    savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
+                    dir_file_list = account.ls_dir(account.savepath_fid[savepath])
+
+                    # 过滤出非目录的文件
+                    file_nodes = [f for f in dir_file_list if not f["dir"]]
+
+                    # 获取实际的文件名映射
+                    actual_file_names = account.get_actual_file_names_from_directory(task, rename_logs)
+
+                    # 从重命名日志提取预期的新旧文件名映射
                     expected_renamed_files = {}
                     for log in rename_logs:
                         # 格式：重命名: 旧名 → 新名
@@ -6454,1563 +7936,121 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
                             expected_new_name = match.group(2).strip()
                             expected_renamed_files[old_name] = expected_new_name
 
-                    # 获取文件列表，只添加重命名的文件
-                    fresh_dir_file_list = account.ls_dir(account.savepath_fid[savepath])
-
-                    # 检查是否是保持原目录结构模式
-                    auto_extract_mode = task.get("auto_extract_archive", "disabled")
-                    keep_structure = "keep_structure" in auto_extract_mode if account._is_auto_extract_enabled(auto_extract_mode) else False
-                    # 获取自动解压的子目录列表，用于过滤根目录中的文件
-                    auto_extract_subdirs = task.get("_auto_extract_subdirs") or []
-                    auto_extract_subdir_names = set()
-                    for subdir_path in auto_extract_subdirs:
-                        subdir_name = subdir_path.lstrip("/")
-                        auto_extract_subdir_names.add(subdir_name)
-                    
-                    # 如果是保持原目录结构模式，获取子目录下的所有文件fid和文件名，用于过滤
-                    subdir_file_fids = set()
-                    subdir_file_names = set()  # 同时记录文件名，用于双重检查
-                    # 递归获取所有子目录中的文件（包括嵌套子目录）
-                    def get_all_subdir_files(subdir_fid, subdir_name):
-                        """递归获取子目录及其所有子目录中的文件"""
-                        all_files = []
-                        try:
-                            subdir_files = account.ls_dir(subdir_fid)
-                            for subdir_file in subdir_files:
-                                if subdir_file.get("dir", False):
-                                    # 递归处理子目录
-                                    sub_subdir_path = f"{subdir_name}/{subdir_file['file_name']}"
-                                    sub_subdir_full_path = f"{savepath}/{sub_subdir_path}"
-                                    if sub_subdir_full_path in account.savepath_fid:
-                                        sub_subdir_fid = account.savepath_fid[sub_subdir_full_path]
-                                        all_files.extend(get_all_subdir_files(sub_subdir_fid, sub_subdir_path))
-                                else:
-                                    all_files.append(subdir_file)
-                        except Exception:
-                            pass
-                        return all_files
-                    
-                    if keep_structure and auto_extract_subdir_names:
-                        for subdir_name in auto_extract_subdir_names:
-                            subdir_full_path = f"{savepath}/{subdir_name}"
-                            if subdir_full_path in account.savepath_fid:
-                                subdir_fid = account.savepath_fid[subdir_full_path]
-                                try:
-                                    all_subdir_files = get_all_subdir_files(subdir_fid, subdir_name)
-                                    for subdir_file in all_subdir_files:
-                                        subdir_file_fids.add(subdir_file["fid"])
-                                        subdir_file_names.add(subdir_file["file_name"])
-                                except Exception:
-                                    pass
-                    
-                    # 扁平化模式下，需要识别所有转存的文件（包括未重命名的）
-                    flat_mode = not keep_structure and account._is_auto_extract_enabled(auto_extract_mode)
-                    current_time = int(time.time())
-                    time_threshold = 600  # 10分钟 = 600秒
-
-                    # 添加实际存在的文件到树中
-                    for file in fresh_dir_file_list:
-                        if not file["dir"]:  # 只处理文件
-                            # 如果是保持原目录结构模式，检查文件是否在子目录中
-                            # 使用双重检查：fid匹配和文件名匹配
-                            if keep_structure:
-                                file_in_subdir = False
-                                if file.get("fid") in subdir_file_fids:
-                                    file_in_subdir = True
-                                elif file["file_name"] in subdir_file_names:
-                                    # 即使fid不匹配，如果文件名在子目录中，也可能是同一个文件（重命名后）
-                                    file_in_subdir = True
-                                
-                                if file_in_subdir:
-                                    # 文件在子目录中，不应该添加到根目录
-                                    continue
-                            
-                            # 检查这个文件是否是当次转存的文件
-                            is_transferred_file = False
-                            check_method = None
-
-                            # 方法1：检查文件名是否在实际重命名结果中
-                            if file["file_name"] in actual_file_names.values():
-                                is_transferred_file = True
-                                check_method = "method1_actual_names"
-
-                            # 方法2：检查文件名是否在预期重命名结果中（用于重命名失败的情况）
-                            elif file["file_name"] in expected_renamed_files.values():
-                                is_transferred_file = True
-                                check_method = "method2_expected_values"
-
-                            # 方法3：检查文件名是否是原始文件名（重命名失败保持原名）
-                            elif file["file_name"] in expected_renamed_files.keys():
-                                is_transferred_file = True
-                                check_method = "method3_expected_keys"
-                            
-                            # 方法4：扁平化模式下，检查文件是否是最近创建的（可能是转存的文件）
-                            elif flat_mode:
-                                file_updated_at = file.get("updated_at", 0)
-                                # 处理毫秒级时间戳
-                                if file_updated_at > 4102444800:  # 2100年的时间戳
-                                    file_updated_at = file_updated_at / 1000
-                                if file_updated_at > 0:
-                                    time_diff = current_time - int(file_updated_at)
-                                    if time_diff < time_threshold:
-                                        is_transferred_file = True
-                                        check_method = "method4_recent_file"
-
-                            if is_transferred_file:
-                                new_tree.create_node(
-                                    file["file_name"],  # 使用实际存在的文件名
-                                    file["fid"],
-                                    parent="root",
-                                    data={
-                                        "is_dir": False,
-                                        "path": f"{savepath}/{file['file_name']}",
-                                    },
-                                )
-                    
-                    # 如果树的大小大于1（有文件），则设置为新的Tree对象
-                    if new_tree.size() > 1:
-                        is_new_tree = new_tree
-            
-            # 添加生成文件树的功能（无论是否是顺序命名模式）
-            # 如果is_new_tree返回了Tree对象，则打印文件树
-            if is_new_tree and isinstance(is_new_tree, Tree) and is_new_tree.size() > 1:
-                # 获取所有文件（非目录）节点
-                file_nodes = [node for node in is_new_tree.all_nodes_itr() if node.data.get("is_dir") == False]
-                
-                # 如果是保持原目录结构模式，在开始处理文件节点之前，先过滤掉子目录中的文件
-                auto_extract_mode_prefilter = task.get("auto_extract_archive", "disabled")
-                keep_structure_prefilter = "keep_structure" in auto_extract_mode_prefilter if account._is_auto_extract_enabled(auto_extract_mode_prefilter) else False
-                auto_extract_subdirs_prefilter = task.get("_auto_extract_subdirs") or []
-                
-                if keep_structure_prefilter and auto_extract_subdirs_prefilter:
-                    # 获取所有子目录中的文件名（递归）
-                    savepath_prefilter = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
-                    subdir_file_names_prefilter = set()
-                    
-                    def get_all_subdir_files_prefilter(subdir_fid, subdir_name):
-                        """递归获取子目录及其所有子目录中的文件"""
-                        all_files = []
-                        try:
-                            subdir_files = account.ls_dir(subdir_fid)
-                            for subdir_file in subdir_files:
-                                if subdir_file.get("dir", False):
-                                    sub_subdir_path = f"{subdir_name}/{subdir_file['file_name']}"
-                                    sub_subdir_full_path = f"{savepath_prefilter}/{sub_subdir_path}"
-                                    if sub_subdir_full_path in account.savepath_fid:
-                                        sub_subdir_fid = account.savepath_fid[sub_subdir_full_path]
-                                        all_files.extend(get_all_subdir_files_prefilter(sub_subdir_fid, sub_subdir_path))
-                                else:
-                                    all_files.append(subdir_file)
-                        except Exception:
-                            pass
-                        return all_files
-                    
-                    for subdir_path in auto_extract_subdirs_prefilter:
-                        subdir_name = subdir_path.lstrip("/")
-                        subdir_full_path = f"{savepath_prefilter}/{subdir_name}"
-                        if subdir_full_path in account.savepath_fid:
-                            subdir_fid = account.savepath_fid[subdir_full_path]
-                            try:
-                                all_subdir_files = get_all_subdir_files_prefilter(subdir_fid, subdir_name)
-                                for subdir_file in all_subdir_files:
-                                    subdir_file_names_prefilter.add(subdir_file["file_name"])
-                            except Exception:
-                                pass
-                    
-                    # 过滤掉子目录中的文件
-                    filtered_file_nodes = []
-                    
-                    for node in file_nodes:
-                        file_name = remove_file_icons(node.tag)
-                        if file_name not in subdir_file_names_prefilter:
-                            filtered_file_nodes.append(node)
-                    
-                    file_nodes = filtered_file_nodes
-                
-                # 创建一个映射列表，包含需要显示的文件名
-                display_files = []
-                
-                # 检查是否有更新目录，并获取目录下的文件
-                update_subdir = task.get("update_subdir")
-                
-                # 如果有设置更新目录，查找对应目录下的文件
-                if update_subdir:
-                    # 检查文件树中是否有更新目录的节点
-                    update_dir_nodes = []
-                    update_subdir_files = []
-                    
-                    # 遍历所有节点，查找对应的目录节点
-                    for node in is_new_tree.all_nodes_itr():
-                        if node.data.get("is_dir", False) and node.tag.lstrip("📁") == update_subdir:
-                            update_dir_nodes.append(node)
-                    
-                    # 如果找到更新目录节点，收集其子节点
-                    if update_dir_nodes:
-                        for dir_node in update_dir_nodes:
-                            # 获取目录节点下的所有文件子节点
-                            for node in is_new_tree.all_nodes_itr():
-                                if (not node.data.get("is_dir", False) and 
-                                    node.predecessor == dir_node.identifier):
-                                    update_subdir_files.append(node)
-                
-                # 按文件名排序
-                # 启用「更新目录」时走下方与正则相同的目录树构建逻辑，避免仅扁平列出根目录文件
-                if is_special_sequence and not task.get("update_subdir"):
-                    # 对于顺序命名模式，直接使用文件树中的实际文件名
-                    if rename_logs:
-                        # 直接显示文件树中的实际文件名（已经是重命名后的结果）
-                        # 按照文件名中的序号进行排序
-                        def extract_sequence_number(node):
-                            filename = remove_file_icons(node.tag)
-                            # 尝试从文件名中提取序号，如 "乘风2025 - S06E01.flac" -> 1
-                            import re
-                            match = re.search(r'E(\d+)', filename)
-                            if match:
-                                return int(match.group(1))
-                            # 如果没有找到E序号，尝试其他模式
-                            match = re.search(r'(\d+)', filename)
-                            if match:
-                                return int(match.group(1))
-                            return 0
-
-                        # 按序号排序
-                        sorted_nodes = sorted(file_nodes, key=extract_sequence_number)
-
-                        for node in sorted_nodes:
-                            # 获取实际文件名（去除已有图标）
-                            actual_filename = remove_file_icons(node.tag)
-                            # 获取适当的图标
-                            icon = get_file_icon(actual_filename, is_dir=node.data.get("is_dir", False))
-                            # 添加到显示列表
-                            display_files.append((f"{icon} {actual_filename}", node))
-                    else:
-                        # 如果没有重命名日志，使用原来的顺序命名逻辑
-                        if task.get("use_sequence_naming") and task.get("sequence_naming"):
-                            # 顺序命名模式预览
-                            sequence_pattern = task["sequence_naming"]
-                            
-                            # 对于每个文件，生成其重命名后的名称
-                            for i, node in enumerate(file_nodes):
-                                # 提取序号（从1开始）
-                                file_num = i + 1
-                                orig_filename = remove_file_icons(node.tag)
-                                new_filename = build_sequence_naming_filename(
-                                    sequence_pattern, file_num, orig_filename
-                                )
-                                # 获取适当的图标
-                                icon = get_file_icon(orig_filename, is_dir=node.data.get("is_dir", False))
-                                # 添加到显示列表
-                                display_files.append((f"{icon} {new_filename}", node))
-                            
-                            # 按数字排序
-                            display_files.sort(key=lambda x: int(os.path.splitext(remove_file_icons(x[0]))[0]) if os.path.splitext(remove_file_icons(x[0]))[0].isdigit() else float('inf'))
-                        # 对于剧集命名模式
-                        elif task.get("use_episode_naming") and task.get("episode_naming"):
-                            # 从重命名日志提取新旧文件名 (备用)
-                            renamed_files = {}
-                            for log in rename_logs:
-                                # 格式：重命名: 旧名 → 新名
-                                match = re.search(r'重命名: (.*?) → (.+?)($|\s|，|失败)', log)
-                                if match:
-                                    old_name = match.group(1).strip()
-                                    new_name = match.group(2).strip()
-                                    renamed_files[old_name] = new_name
-                            
-                            # 使用已知的剧集命名模式来生成新文件名
-                            episode_pattern = task["episode_naming"]
-                            
-                            # 创建剧集号提取函数
-                            def extract_episode_number_local(filename):
-                                # 使用全局的统一提取函数
-                                return extract_episode_number(filename, episode_patterns=account.episode_patterns)
-                            
-                            # 只显示重命名的文件
-                            for node in file_nodes:
-                                # 获取原始文件名（去除已有图标）
-                                orig_filename = remove_file_icons(node.tag)
-                                # 检查此文件是否在重命名日志中
-                                if orig_filename in renamed_files:
-                                    # 使用重命名后的文件名
-                                    new_filename = renamed_files[orig_filename]
-                                    # 获取适当的图标
-                                    icon = get_file_icon(new_filename, is_dir=node.data.get("is_dir", False))
-                                    # 添加到显示列表
-                                    display_files.append((f"{icon} {new_filename}", node))
-                    
-                    # 如果没有找到任何文件要显示，使用原始文件名
-                    if not display_files:
-                        for node in sorted(file_nodes, key=lambda node: node.tag):
-                            # 获取原始文件名（去除已有图标）
-                            orig_filename = remove_file_icons(node.tag)
-                            # 优先使用存储在data中的图标，否则重新计算
-                            icon = node.data.get("icon") if node.data else get_file_icon(orig_filename, is_dir=node.data.get("is_dir", False) if node.data else False)
-                            display_files.append((f"{icon} {orig_filename}", node))
-                else:
-                    # 其他模式：显示原始文件名
+                    # 只显示实际存在的转存文件
                     display_files = []
-                    # 获取所有节点（包括目录节点）
-                    all_nodes = [node for node in is_new_tree.all_nodes_itr()]
-                    
-                    # 获取保存路径的最后一部分目录名（如"/测试/魔法"取"魔法"）
-                    save_path_basename = os.path.basename(task.get("savepath", "").rstrip("/"))
-                    
-                    # 创建一个保存目录结构的字典
-                    dir_structure = {"root": []}
-                    
-                    # 首先处理所有目录节点，构建目录结构
-                    dir_nodes = [node for node in all_nodes if node.data and node.data.get("is_dir", False) and node.identifier != "root"]
-                    
-                    # 如果有设置更新目录但在树中没找到，尝试查找目录
-                    update_dir_node = None
-                    if update_subdir:
-                        for node in dir_nodes:
-                            name = node.tag.lstrip("📁")
-                            if name == update_subdir:
-                                update_dir_node = node
-                                break
-                        
-                        # 如果树中没有找到更新目录节点，但设置了更新目录，尝试单独处理
-                        if not update_dir_node:
-                            savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
-                            update_subdir_path = f"{savepath}/{update_subdir}"
-                            
-                            # 检查更新目录是否存在于账户的目录缓存中
-                            if update_subdir_path in account.savepath_fid:
-                                # 获取此目录下的文件，单独处理显示
-                                try:
-                                    update_subdir_fid = account.savepath_fid[update_subdir_path]
-                                    update_subdir_files = account.ls_dir(update_subdir_fid)
-                                    
-                                    # 如果目录存在但没有在文件树中，这可能是首次执行的情况
-                                    # 添加一个虚拟目录节点到树中
-                                    class VirtualDirNode:
-                                        def __init__(self, name, dir_id):
-                                            self.tag = f"📁{name}"
-                                            self.identifier = dir_id
-                                            self.data = {"is_dir": True}
-                                    
-                                    # 创建虚拟目录节点
-                                    update_dir_node = VirtualDirNode(update_subdir, f"virtual_{update_subdir}")
-                                    dir_nodes.append(update_dir_node)
-                                    
-                                    # 为每个文件创建虚拟节点
-                                    virtual_file_nodes = []
-                                    for file in update_subdir_files:
-                                        if not file.get("dir", False):
-                                            class VirtualFileNode:
-                                                def __init__(self, name, file_id, dir_id):
-                                                    self.tag = name
-                                                    self.identifier = file_id
-                                                    self.predecessor = dir_id
-                                                    self.data = {"is_dir": False}
-                                            
-                                            # 创建虚拟文件节点，关联到虚拟目录
-                                            virtual_node = VirtualFileNode(
-                                                file["file_name"], 
-                                                f"virtual_file_{file['fid']}", 
-                                                update_dir_node.identifier
-                                            )
-                                            virtual_file_nodes.append(virtual_node)
-                                    
-                                    # 将虚拟文件节点添加到all_nodes
-                                    if virtual_file_nodes:
-                                        all_nodes.extend(virtual_file_nodes)
-                                except Exception as e:
-                                    print(f"获取更新目录信息时出错: {str(e)}")
-                    
-                    # 恢复目录结构构建
-                    for node in sorted(dir_nodes, key=lambda node: node.tag):
-                        # 获取原始文件名（去除已有图标）
-                        orig_filename = node.tag.lstrip("📁")
-                        
-                        # 确保只显示目录名，而不是完整路径
-                        if "/" in orig_filename:
-                            # 只取路径的最后一部分作为显示名
-                            orig_filename = orig_filename.split("/")[-1]
-                        
-                        # 跳过与保存路径目录名相同的目录
-                        if orig_filename == save_path_basename:
-                            continue
-                        
-                        # 获取父节点ID
-                        parent_id = node.predecessor if hasattr(node, 'predecessor') and node.predecessor != "root" else "root"
-                        
-                        # 确保父节点键存在于字典中
-                        if parent_id not in dir_structure:
-                            dir_structure[parent_id] = []
-                        
-                        # 添加目录节点到结构中
-                        dir_structure[parent_id].append({
-                            "id": node.identifier,
-                            "name": f"📁{orig_filename}",
-                            "is_dir": True
-                        })
-                        
-                        # 为该目录创建一个空列表，用于存放其子项
-                        dir_structure[node.identifier] = []
-                    
-                    # 然后处理所有文件节点和虚拟文件节点
-                    all_file_nodes = [node for node in all_nodes if hasattr(node, 'data') and not node.data.get("is_dir", False)]
-                    
-                    for node in sorted(all_file_nodes, key=lambda node: node.tag):
-                        # 获取原始文件名（去除已有图标）
-                        orig_filename = remove_file_icons(node.tag)
-                        # 添加适当的图标
-                        icon = get_file_icon(orig_filename, is_dir=False)
-                        
-                        # 获取父节点ID
-                        parent_id = node.predecessor if hasattr(node, 'predecessor') and node.predecessor != "root" else "root"
-                        
-                        # 确保父节点键存在于字典中
-                        if parent_id not in dir_structure:
-                            dir_structure[parent_id] = []
-                        
-                        # 添加文件节点到结构中
-                        dir_structure[parent_id].append({
-                            "id": node.identifier,
-                            "name": f"{icon} {orig_filename}",
-                            "is_dir": False
-                        })
-                
-                # 添加成功通知，带文件数量图标
-                # 这个通知会在下面的新逻辑中添加，这里注释掉
-                # add_notify(f"✅《{task['taskname']}》新增文件:")
-                # add_notify(f"/{task['savepath']}")
-                
-                # 移除调试信息
-                # 获取更新目录名称
-                update_subdir = task.get("update_subdir")
-                
-                # 创建一个列表来存储所有匹配的更新目录节点及其文件
-                update_dir_nodes = []
-                files_by_dir = {}
-                # 默认根目录
-                files_by_dir["root"] = []
-                
-                # 查找所有匹配的更新目录节点
-                dir_nodes = [node for node in is_new_tree.all_nodes_itr() if node.data.get("is_dir") == True and node.identifier != "root"]
-                if update_subdir:
-                    for node in dir_nodes:
-                        dir_name = node.tag.lstrip("📁")
-                        # 使用正则表达式匹配目录名
-                        if re.search(update_subdir, dir_name):
-                            update_dir_nodes.append(node)
-                            # 为每个匹配的目录创建空文件列表
-                            files_by_dir[node.identifier] = []
-                
-                # 如果是保持原目录结构模式，获取子目录文件列表用于过滤（递归获取所有子目录）
-                auto_extract_mode_display = task.get("auto_extract_archive", "disabled")
-                keep_structure_display = "keep_structure" in auto_extract_mode_display if account._is_auto_extract_enabled(auto_extract_mode_display) else False
-                auto_extract_subdirs_display = task.get("_auto_extract_subdirs") or []
-                subdir_file_names_display = set()
-                # 递归获取所有子目录中的文件（包括嵌套子目录）
-                def get_all_subdir_files_display(subdir_fid, subdir_name):
-                    """递归获取子目录及其所有子目录中的文件"""
-                    all_files = []
-                    try:
-                        subdir_files = account.ls_dir(subdir_fid)
-                        for subdir_file in subdir_files:
-                            if subdir_file.get("dir", False):
-                                # 递归处理子目录
-                                sub_subdir_path = f"{subdir_name}/{subdir_file['file_name']}"
-                                sub_subdir_full_path = f"{savepath_display}/{sub_subdir_path}"
-                                if sub_subdir_full_path in account.savepath_fid:
-                                    sub_subdir_fid = account.savepath_fid[sub_subdir_full_path]
-                                    all_files.extend(get_all_subdir_files_display(sub_subdir_fid, sub_subdir_path))
-                            else:
-                                all_files.append(subdir_file)
-                    except Exception:
-                        pass
-                    return all_files
-                
-                if keep_structure_display and auto_extract_subdirs_display:
-                    savepath_display = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
-                    for subdir_path in auto_extract_subdirs_display:
-                        subdir_name = subdir_path.lstrip("/")
-                        subdir_full_path = f"{savepath_display}/{subdir_name}"
-                        if subdir_full_path in account.savepath_fid:
-                            subdir_fid = account.savepath_fid[subdir_full_path]
-                            try:
-                                all_subdir_files = get_all_subdir_files_display(subdir_fid, subdir_name)
-                                for subdir_file in all_subdir_files:
-                                    subdir_file_names_display.add(subdir_file["file_name"])
-                            except Exception:
-                                pass
-                
-                # 从文件的路径信息中提取父目录
-                for node in file_nodes:
-                    # 如果是保持原目录结构模式，检查文件是否在子目录中
-                    if keep_structure_display:
-                        file_name = remove_file_icons(node.tag)
-                        if file_name in subdir_file_names_display:
-                            # 文件在子目录中，不应该添加到根目录，跳过
-                            continue
-                    
-                    if hasattr(node, 'data') and node.data and 'path' in node.data:
-                        path = node.data['path']
-                        path_parts = path.strip('/').split('/')
-                        
-                        # 确定文件应该属于哪个目录
-                        if len(path_parts) > 1 and update_subdir:
-                            # 获取保存路径
-                            save_path = task.get("savepath", "").rstrip("/")
-                            save_path_parts = save_path.split("/")
-                            save_path_basename = save_path_parts[-1] if save_path_parts else ""
-                            
-                            # 去除路径中的保存路径部分，只保留相对路径
-                            # 首先查找保存路径在完整路径中的位置
-                            relative_path_start = 0
-                            for i, part in enumerate(path_parts):
-                                if i < len(path_parts) - 1 and part == save_path_basename:
-                                    relative_path_start = i + 1
-                                    break
-                            
-                            # 提取相对路径部分，不含文件名
-                            relative_path_parts = path_parts[relative_path_start:-1]
-                            
-                            # 如果没有相对路径部分（直接在根目录下的文件）
-                            if not relative_path_parts:
-                                # 如果是保持原目录结构模式，检查文件是否在子目录中
-                                if keep_structure_display:
-                                    file_name_check = remove_file_icons(node.tag)
-                                    if file_name_check in subdir_file_names_display:
-                                        # 文件在子目录中，不应该添加到根目录，跳过
-                                        continue
-                                files_by_dir["root"].append(node)
-                                continue
-                                
-                            # 检查第一级子目录是否是更新目录之一
-                            first_level_dir = relative_path_parts[0]
-                            parent_found = False
-                            
-                            for dir_node in update_dir_nodes:
-                                dir_name = dir_node.tag.lstrip("📁")
-                                # 只看第一级目录是否匹配更新目录规则
-                                if dir_name == first_level_dir:
-                                    # 文件属于此更新目录，直接添加到对应目录下
-                                    files_by_dir[dir_node.identifier].append(node)
-                                    parent_found = True
-                                    
-                                    # 为了在树显示中定位该文件，设置完整路径信息
-                                    if len(relative_path_parts) > 1:
-                                        # 如果是多级嵌套目录，设置嵌套路径标记
-                                        node.nested_path = "/".join(relative_path_parts[1:])
-                                    break
-                            
-                            if not parent_found:
-                                # 尝试检查文件的直接父目录
-                                parent_dir_name = path_parts[-2]
-                                for dir_node in update_dir_nodes:
-                                    dir_name = dir_node.tag.lstrip("📁")
-                                    if parent_dir_name == dir_name:
-                                        files_by_dir[dir_node.identifier].append(node)
-                                        parent_found = True
-                                        break
-                                
-                                if not parent_found:
-                                    # 如果没有找到匹配的父目录，将文件添加到根目录
-                                    # 如果是保持原目录结构模式，检查文件是否在子目录中
-                                    if keep_structure_display:
-                                        file_name_check = remove_file_icons(node.tag)
-                                        if file_name_check in subdir_file_names_display:
-                                            # 文件在子目录中，不应该添加到根目录，跳过
-                                            continue
-                                    files_by_dir["root"].append(node)
-                        else:
-                            # 文件属于根目录
-                            # 如果是保持原目录结构模式，检查文件是否在子目录中
-                            if keep_structure_display:
-                                file_name_check = remove_file_icons(node.tag)
-                                if file_name_check in subdir_file_names_display:
-                                    # 文件在子目录中，不应该添加到根目录，跳过
-                                    continue
-                            files_by_dir["root"].append(node)
-                    else:
-                        # 没有路径信息，默认添加到根目录
-                        # 如果是保持原目录结构模式，检查文件是否在子目录中
-                        if keep_structure_display:
-                            file_name_check = remove_file_icons(node.tag)
-                            if file_name_check in subdir_file_names_display:
-                                # 文件在子目录中，不应该添加到根目录，跳过
-                                continue
-                        files_by_dir["root"].append(node)
-                
-                # 处理自动解压的文件夹（保持原目录结构模式）
-                # 检查是否有自动解压的文件夹需要添加到文件树中
-                auto_extract_subdirs = task.get("_auto_extract_subdirs") or []
-                if auto_extract_subdirs:
-                    savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
-                    if savepath in account.savepath_fid:
-                        savepath_fid = account.savepath_fid[savepath]
-                        
-                        # 递归获取文件夹内容的辅助函数
-                        def get_extracted_folder_contents(folder_fid, folder_name, relative_path=""):
-                            """递归获取解压文件夹内的所有文件和子目录"""
-                            try:
-                                folder_contents = account.ls_dir(folder_fid)
-                                files = []
-                                dirs = []
-                                
-                                for item in folder_contents:
-                                    item_name = item["file_name"]
-                                    item_fid = item["fid"]
-                                    item_is_dir = item.get("dir", False)
-                                    
-                                    # 构建相对路径
-                                    if relative_path:
-                                        item_relative_path = f"{relative_path}/{item_name}"
-                                    else:
-                                        item_relative_path = item_name
-                                    
-                                    if item_is_dir:
-                                        # 递归获取子目录内容
-                                        sub_contents = get_extracted_folder_contents(item_fid, item_name, item_relative_path)
-                                        dirs.append({
-                                            "name": item_name,
-                                            "fid": item_fid,
-                                            "relative_path": item_relative_path,
-                                            "contents": sub_contents
-                                        })
-                                    else:
-                                        # 添加文件
-                                        files.append({
-                                            "name": item_name,
-                                            "fid": item_fid,
-                                            "relative_path": item_relative_path,
-                                            "size": item.get("size", 0),
-                                            "obj_category": item.get("obj_category", "default")
-                                        })
-                                
-                                return {"files": files, "dirs": dirs}
-                            except Exception as e:
-                                print(f"⚠️ 获取解压文件夹内容失败（{folder_name}）: {e}")
-                                return {"files": [], "dirs": []}
-                        
-                        # 为每个解压文件夹创建虚拟节点并添加到文件树
-                        for subdir_path in auto_extract_subdirs:
-                            try:
-                                # subdir_path 格式为 "/文件夹名"
-                                subdir_name = subdir_path.lstrip("/")
-                                subdir_full_path = f"{savepath}/{subdir_name}"
-                                
-                                # 获取文件夹的 fid
-                                if subdir_full_path in account.savepath_fid:
-                                    subdir_fid = account.savepath_fid[subdir_full_path]
-                                    
-                                    # 创建虚拟目录节点
-                                    class VirtualExtractedDirNode:
-                                        def __init__(self, name, dir_id, relative_path=""):
-                                            self.tag = f"📁{name}"
-                                            self.identifier = f"extracted_dir_{dir_id}"
-                                            self.data = {
-                                                "is_dir": True,
-                                                "fid": dir_id,
-                                                "relative_path": relative_path
-                                            }
-                                    
-                                    # 创建解压文件夹的虚拟节点
-                                    extracted_dir_node = VirtualExtractedDirNode(subdir_name, subdir_fid, subdir_name)
-                                    
-                                    # 如果设置了 update_subdir，检查是否匹配
-                                    if update_subdir:
-                                        if re.search(update_subdir, subdir_name):
-                                            # 匹配更新目录规则，添加到更新目录列表
-                                            if extracted_dir_node.identifier not in [n.identifier for n in update_dir_nodes]:
-                                                update_dir_nodes.append(extracted_dir_node)
-                                                files_by_dir[extracted_dir_node.identifier] = []
-                                    else:
-                                        # 没有设置 update_subdir，添加到更新目录列表
-                                        if extracted_dir_node.identifier not in [n.identifier for n in update_dir_nodes]:
-                                            update_dir_nodes.append(extracted_dir_node)
-                                            files_by_dir[extracted_dir_node.identifier] = []
-                                    
-                                    # 递归获取文件夹内容
-                                    folder_contents = get_extracted_folder_contents(subdir_fid, subdir_name, subdir_name)
-                                    
-                                    # 创建虚拟文件节点的辅助函数
-                                    def create_virtual_file_node(file_info, parent_dir_id, relative_path=""):
-                                        """创建虚拟文件节点"""
-                                        class VirtualExtractedFileNode:
-                                            def __init__(self, name, file_id, parent_dir_id_param, relative_path=""):
-                                                file_icon = get_file_icon(name, is_dir=False)
-                                                self.tag = f"{file_icon} {name}"
-                                                self.identifier = f"extracted_file_{file_id}"
-                                                self.predecessor = parent_dir_id_param
-                                                # 构建完整路径
-                                                if relative_path:
-                                                    full_path = f"{savepath}/{relative_path}"
-                                                else:
-                                                    full_path = f"{savepath}/{name}"
-                                                self.data = {
-                                                    "is_dir": False,
-                                                    "fid": file_id,
-                                                    "path": full_path,
-                                                    "relative_path": relative_path
-                                                }
-                                                # 如果相对路径包含多级目录，设置嵌套路径
-                                                if relative_path and "/" in relative_path:
-                                                    path_parts = relative_path.split("/")
-                                                    if len(path_parts) > 1:
-                                                        # 嵌套路径是除了最后一层（文件名）之外的所有路径
-                                                        self.nested_path = "/".join(path_parts[:-1])
-                                        
-                                        return VirtualExtractedFileNode(
-                                            file_info["name"],
-                                            file_info["fid"],
-                                            parent_dir_id,  # 使用外层函数的参数
-                                            relative_path
-                                        )
-                                    
-                                    # 递归添加文件和子目录到文件树
-                                    def add_extracted_contents_to_tree(contents, parent_dir_id, current_relative_path=""):
-                                        """递归添加解压内容到文件树"""
-                                        # 添加文件
-                                        for file_info in contents["files"]:
-                                            # 构建文件的相对路径
-                                            if current_relative_path:
-                                                file_relative_path = f"{current_relative_path}/{file_info['name']}"
-                                            else:
-                                                file_relative_path = file_info["name"]
-                                            
-                                            file_node = create_virtual_file_node(
-                                                file_info,
-                                                parent_dir_id,
-                                                file_relative_path
-                                            )
-                                            files_by_dir[parent_dir_id].append(file_node)
-                                        
-                                        # 递归处理子目录
-                                        for dir_info in contents["dirs"]:
-                                            # 创建子目录的虚拟节点
-                                            subdir_node = VirtualExtractedDirNode(
-                                                dir_info["name"],
-                                                dir_info["fid"],
-                                                dir_info["relative_path"]
-                                            )
-                                            
-                                            # 必须先初始化 files_by_dir，否则递归内 append 会 KeyError
-                                            if subdir_node.identifier not in files_by_dir:
-                                                files_by_dir[subdir_node.identifier] = []
-                                            
-                                            # 如果设置了 update_subdir，检查子目录是否匹配
-                                            if update_subdir:
-                                                if re.search(update_subdir, dir_info["name"]):
-                                                    # 匹配更新目录规则，添加到更新目录列表
-                                                    if subdir_node.identifier not in [n.identifier for n in update_dir_nodes]:
-                                                        update_dir_nodes.append(subdir_node)
-                                            
-                                            # 递归添加子目录内容
-                                            add_extracted_contents_to_tree(
-                                                dir_info["contents"],
-                                                subdir_node.identifier,
-                                                dir_info["relative_path"]
-                                            )
-                                    
-                                    # 添加解压文件夹的内容到文件树
-                                    add_extracted_contents_to_tree(folder_contents, extracted_dir_node.identifier)
-                                    
-                            except Exception as e:
-                                print(f"⚠️ 处理解压文件夹失败（{subdir_path}）: {e}")
-                
-                # 排序函数，使用文件节点作为输入
-                def sort_nodes(nodes):
-                    return sorted(nodes, key=lambda node: sort_file_by_name(remove_file_icons(node.tag)))
-                
-                # 初始化最终显示文件的字典
-                final_display_files = {
-                    "root": [],
-                    "subdirs": {}
-                }
-                
-                # 创建集合来跟踪当次新增的文件和文件夹
-                current_added_files = set()
-                current_added_dirs = set()
-                
-                # 跟踪子目录和根目录是否有新增文件
-                has_update_in_root = False
-                has_update_in_subdir = False
-                
-                # 记录是否是首次执行
-                is_first_run = True
-                if task.get("last_run_time"):
-                    is_first_run = False
-                
-                # 先检查是否有新增的目录
-                for dir_node in dir_nodes:
-                    dir_name = dir_node.tag.lstrip("📁")
-                    
-                    # 检查是否是解压文件夹的虚拟目录节点（以 extracted_dir_ 开头）
-                    # treelib 节点 identifier 可能为分享 fid（整数），需转为字符串再判断
-                    if str(dir_node.identifier).startswith("extracted_dir_"):
-                        current_added_dirs.add(dir_name)
-                        has_update_in_subdir = True
-                    # 检查是否是指定的更新目录
-                    elif update_subdir and re.search(update_subdir, dir_name):
-                        current_added_dirs.add(dir_name)
-                        has_update_in_subdir = True
-                
-                # 检查根目录是否有新增文件
-                root_new_files = []
-                for node in files_by_dir["root"]:
-                    file_name = remove_file_icons(node.tag)
-                    # 判断是否为新增文件
-                    is_new_file = False
+                    for old_name in expected_renamed_files.keys():
+                        # 获取实际的文件名
+                        actual_name = actual_file_names.get(old_name, expected_renamed_files[old_name])
 
-                    # 如果是保持原目录结构模式且该文件来自解压，则不视为“根目录新增文件”
-                    auto_extract_mode_root = task.get("auto_extract_archive", "disabled")
-                    keep_structure_root = "keep_structure" in auto_extract_mode_root if account._is_auto_extract_enabled(auto_extract_mode_root) else False
-                    if keep_structure_root and getattr(node, "data", None) and node.data.get("from_extraction"):
-                        # 这类文件已经通过解压目录结构展示，不应再次作为根目录文件显示
-                        continue
-                    
-                    # 1. 检查是否是解压文件夹的虚拟节点（以 extracted_ 开头）
-                    if str(node.identifier).startswith("extracted_"):
-                        is_new_file = True
-                    
-                    # 2. 检查是否在当前转存的文件列表中
-                    elif hasattr(node, 'data') and 'created_at' in node.data:
-                        current_time = int(time.time())
-                        time_threshold = 600  # 10分钟 = 600秒
-                        if current_time - node.data['created_at'] < time_threshold:
-                            is_new_file = True
-                    
-                    # 3. 节点本身是从当次转存的文件树中获取的
-                    elif hasattr(is_new_tree, 'nodes') and node.identifier in is_new_tree.nodes:
-                        is_new_file = True
-                    
-                    # 4. 首次运行任务时，视为所有文件都是新增的
-                    elif is_first_run:
-                        is_new_file = True
-                    
-                    if is_new_file:
-                        # 如果是保持原目录结构模式，再次检查文件是否在子目录中
-                        auto_extract_mode_final = task.get("auto_extract_archive", "disabled")
-                        keep_structure_final = "keep_structure" in auto_extract_mode_final if account._is_auto_extract_enabled(auto_extract_mode_final) else False
-                        auto_extract_subdirs_final = task.get("_auto_extract_subdirs") or []
-                        
-                        if keep_structure_final and auto_extract_subdirs_final:
-                            # 获取所有子目录中的文件名（递归）
-                            savepath_final = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
-                            subdir_file_names_final = set()
-                            
-                            def get_all_subdir_files_final(subdir_fid, subdir_name):
-                                """递归获取子目录及其所有子目录中的文件"""
-                                all_files = []
-                                try:
-                                    subdir_files = account.ls_dir(subdir_fid)
-                                    for subdir_file in subdir_files:
-                                        if subdir_file.get("dir", False):
-                                            sub_subdir_path = f"{subdir_name}/{subdir_file['file_name']}"
-                                            sub_subdir_full_path = f"{savepath_final}/{sub_subdir_path}"
-                                            if sub_subdir_full_path in account.savepath_fid:
-                                                sub_subdir_fid = account.savepath_fid[sub_subdir_full_path]
-                                                all_files.extend(get_all_subdir_files_final(sub_subdir_fid, sub_subdir_path))
-                                        else:
-                                            all_files.append(subdir_file)
-                                except Exception:
-                                    pass
-                                return all_files
-                            
-                            for subdir_path in auto_extract_subdirs_final:
-                                subdir_name = subdir_path.lstrip("/")
-                                subdir_full_path = f"{savepath_final}/{subdir_name}"
-                                if subdir_full_path in account.savepath_fid:
-                                    subdir_fid = account.savepath_fid[subdir_full_path]
-                                    try:
-                                        all_subdir_files = get_all_subdir_files_final(subdir_fid, subdir_name)
-                                        for subdir_file in all_subdir_files:
-                                            subdir_file_names_final.add(subdir_file["file_name"])
-                                    except Exception:
-                                        pass
-                            
-                            # 如果文件在子目录中，跳过添加到根目录
-                            if file_name in subdir_file_names_final:
-                                continue
-                        
-                        root_new_files.append(node)
-                        current_added_files.add(file_name)
-                        has_update_in_root = True
-                        
-                        # 记录到最终显示的文件列表中
-                        final_display_files["root"].append(node)
+                        # 检查文件是否实际存在于目录中
+                        if any(f["file_name"] == actual_name for f in file_nodes):
+                            if actual_name not in display_files:
+                                display_files.append(actual_name)
                 
-                # 创建多目录下的更新文件字典
-                subdir_new_files = {}
+                    # 如果没有找到任何文件要显示，使用原始逻辑
+                    if not display_files:
+                        # 创建一个映射列表，包含所有文件
+                        display_files = [file["file_name"] for file in file_nodes]
                 
-                # 首次运行时，记录哪些子目录是新添加的
-                new_added_dirs = set()
-                
-                # 对每个已识别的更新目录，检查是否有新文件
-                for dir_node in update_dir_nodes:
-                    dir_name = dir_node.tag.lstrip("📁")
-                    dir_id = dir_node.identifier
-                    dir_files = files_by_dir.get(dir_id, [])
-                    
-                    # 初始化该目录的新文件列表
-                    subdir_new_files[dir_id] = []
-                    
-                    # 首次运行时，记录所有符合更新目录规则的目录
-                    if is_first_run:
-                        new_added_dirs.add(dir_name)
-                        has_update_in_subdir = True
-                    
-                    # 检查该目录下的文件是否是新文件
-                    for file_node in dir_files:
-                        file_name = remove_file_icons(file_node.tag)
-                        # 判断是否为新增文件
-                        is_new_file = False
-                        
-                        # 1. 检查是否是解压文件夹的虚拟节点（以 extracted_ 开头）
-                        if str(file_node.identifier).startswith("extracted_"):
-                            is_new_file = True
-                        
-                        # 2. 检查是否在当前转存的文件列表中
-                        elif hasattr(file_node, 'data') and 'created_at' in file_node.data:
-                            current_time = int(time.time())
-                            time_threshold = 600  # 10分钟 = 600秒
-                            if current_time - file_node.data['created_at'] < time_threshold:
-                                is_new_file = True
-                        
-                        # 3. 节点本身是从当次转存的文件树中获取的
-                        elif hasattr(is_new_tree, 'nodes') and file_node.identifier in is_new_tree.nodes:
-                            is_new_file = True
-                        
-                        # 4. 首次运行任务时，视为所有文件都是新增的
-                        elif is_first_run:
-                            is_new_file = True
-                        
-                        if is_new_file:
-                            subdir_new_files[dir_id].append(file_node)
-                            current_added_files.add(file_name)
-                            has_update_in_subdir = True
-                            
-                            # 记录到最终显示的文件列表中
-                            if dir_id not in final_display_files["subdirs"]:
-                                final_display_files["subdirs"][dir_id] = []
-                            final_display_files["subdirs"][dir_id].append(file_node)
-                
-                # 如果已识别的目录中没有新增文件，尝试进一步查找符合update_subdir规则的目录
-                if update_subdir and not has_update_in_subdir:
-                    savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
-                    
-                    # 获取保存路径下的所有目录
-                    try:
-                        all_dirs = account.ls_dir(account.savepath_fid[savepath])
-                        
-                        # 筛选出符合更新规则的目录
-                        for dir_item in all_dirs:
-                            if dir_item.get("dir", False):
-                                dir_name = dir_item["file_name"]
-                                if re.search(update_subdir, dir_name):
-                                    # 检查该目录是否已经处理过
-                                    if not any(node.tag.lstrip("📁") == dir_name for node in update_dir_nodes):
-                                        # 获取目录的文件列表
-                                        update_subdir_path = f"{savepath}/{dir_name}"
-                                        if update_subdir_path in account.savepath_fid:
-                                            try:
-                                                update_subdir_fid = account.savepath_fid[update_subdir_path]
-                                                update_subdir_files = account.ls_dir(update_subdir_fid)
-                                                
-                                                # 创建虚拟目录节点
-                                                class VirtualDirNode:
-                                                    def __init__(self, name, dir_id):
-                                                        self.tag = f"📁{name}"
-                                                        self.identifier = dir_id
-                                                        self.data = {"is_dir": True}
-                                                
-                                                # 创建虚拟目录节点
-                                                virtual_dir_node = VirtualDirNode(dir_name, f"virtual_{dir_name}")
-                                                update_dir_nodes.append(virtual_dir_node)
-                                                
-                                                # 初始化新文件列表
-                                                subdir_new_files[virtual_dir_node.identifier] = []
-                                                
-                                                # 为每个文件创建虚拟节点
-                                                for file in update_subdir_files:
-                                                    if not file.get("dir", False):
-                                                        class VirtualFileNode:
-                                                            def __init__(self, name, file_id, dir_id):
-                                                                self.tag = name
-                                                                self.identifier = file_id
-                                                                self.predecessor = dir_id
-                                                                self.data = {"is_dir": False}
-                                                        
-                                                        # 创建虚拟文件节点，关联到虚拟目录
-                                                        virtual_node = VirtualFileNode(
-                                                            file["file_name"], 
-                                                            f"virtual_file_{file['fid']}", 
-                                                            virtual_dir_node.identifier
-                                                        )
-                                                        
-                                                        # 首次运行时，将所有文件视为新文件
-                                                        if is_first_run:
-                                                            subdir_new_files[virtual_dir_node.identifier].append(virtual_node)
-                                                            has_update_in_subdir = True
-                                            except Exception as e:
-                                                print(f"获取目录 {dir_name} 文件列表时出错: {str(e)}")
-                    except Exception as e:
-                        print(f"获取目录列表时出错: {str(e)}")
-                
-                # 对所有目录中的文件进行排序
-                for dir_id in subdir_new_files:
-                    if subdir_new_files[dir_id]:
-                        subdir_new_files[dir_id] = sort_nodes(subdir_new_files[dir_id])
-                
-                # 记录本次执行时间
-                task["last_run_time"] = int(time.time())
-                
-                # 显示文件树规则:
-                # 1. 只有根目录有更新：只显示根目录
-                # 2. 只有子目录有更新：只显示子目录
-                # 3. 根目录和子目录都有更新：显示两者
-                # 4. 都没有更新：不显示任何内容
-                
-                # 如果没有任何更新，不显示任何内容
-                if not has_update_in_root and not has_update_in_subdir:
-                    # 不添加任何通知
-                    pass
-                else:
-                    # 添加基本通知
-                    add_notify(f"✅《{task['taskname']}》新增文件:")
-                    savepath = task['savepath']
-                    add_notify(f"{re.sub(r'/{2,}', '/', f'/{savepath}')}")
-                    
-                    # 修正首次运行时对子目录的处理 - 只有在首次运行且有新增的子目录时才显示子目录内容
-                    if has_update_in_root and has_update_in_subdir and is_first_run and len(new_added_dirs) == 0:
-                        # 虽然标记为首次运行，但没有新增子目录，不应展示子目录内容
-                        has_update_in_subdir = False
-                    
-                    # 构建重命名映射（用于更新文件树中的文件名）
-                    rename_mapping = {}
-                    if rename_logs:
-                        for log in rename_logs:
-                            # 格式：重命名: 旧名 → 新名
-                            match = re.search(r'重命名: (.*?) → (.+?)($|\s|，|失败)', log)
-                            if match:
-                                old_name = match.group(1).strip()
-                                new_name = match.group(2).strip()
-                                rename_mapping[old_name] = new_name
-                    
-                    # 构建完整的目录树结构（支持多层级嵌套）
-                    def build_directory_tree():
-                        # 创建目录树结构
-                        dir_tree = {"root": {"dirs": {}, "files": []}}
-                        
-                        # 获取保存路径的最后一部分目录名（用于过滤）
-                        save_path = task.get("savepath", "").rstrip("/")
-                        save_path_parts = save_path.split("/")
-                        save_path_basename = save_path_parts[-1] if save_path_parts else ""
-                        
-                        # 处理所有目录节点
-                        for dir_node in update_dir_nodes:
-                            dir_id = dir_node.identifier
-                            dir_name = dir_node.tag.lstrip("📁")
-                            
-                            # 跳过与保存路径相同的目录
-                            if dir_name == save_path_basename or dir_name == save_path:
-                                continue
-                                
-                            # 如果目录名包含完整路径，检查是否与保存路径相关
-                            if "/" in dir_name:
-                                # 检查是否以路径开头
-                                if dir_name.startswith("/"):
-                                    continue
-                                
-                                # 检查是否是保存路径或其子路径
-                                path_parts = dir_name.split("/")
-                                # 跳过包含保存路径的完整路径
-                                if any(part == save_path_basename for part in path_parts):
-                                    continue
-                            
-                            # 分割路径，处理可能的多级目录
-                            path_parts = dir_name.split("/")
-                            
-                            # 从根节点开始构建路径
-                            current = dir_tree["root"]
-                            
-                            for i, part in enumerate(path_parts):
-                                # 跳过空部分和保存路径部分
-                                if not part or part == save_path_basename:
-                                    continue
-                                    
-                                if part not in current["dirs"]:
-                                    # 创建新的目录节点
-                                    current["dirs"][part] = {
-                                        "dirs": {},
-                                        "files": [],
-                                        "dir_id": dir_id if i == len(path_parts) - 1 else None
-                                    }
-                                current = current["dirs"][part]
-                            
-                            # 添加该目录的文件
-                            if dir_id in subdir_new_files:
-                                # 处理嵌套目录下的文件
-                                non_nested_files = []
-                                
-                                for file_node in subdir_new_files[dir_id]:
-                                    file_name = remove_file_icons(file_node.tag)
-                                    if hasattr(file_node, 'nested_path') and file_node.nested_path:
-                                        # 处理嵌套文件
-                                        nested_path_parts = file_node.nested_path.split('/')
-                                        
-                                        # 创建或获取子目录结构
-                                        sub_current = current
-                                        for i, part in enumerate(nested_path_parts):
-                                            if part not in sub_current["dirs"]:
-                                                # 创建新的子目录结构
-                                                sub_current["dirs"][part] = {
-                                                    "dirs": {},
-                                                    "files": [],
-                                                    "dir_id": None  # 虚拟目录暂时没有ID
-                                                }
-                                            sub_current = sub_current["dirs"][part]
-                                        
-                                        # 添加文件到嵌套目录
-                                        sub_current["files"].append(file_node)
-                                    else:
-                                        # 不是嵌套的文件，直接添加到当前目录
-                                        non_nested_files.append(file_node)
-                                
-                                # 设置当前目录的非嵌套文件
-                                current["files"] = non_nested_files
-                        
-                        # 添加根目录文件
-                        if has_update_in_root and final_display_files["root"]:
-                            dir_tree["root"]["files"] = final_display_files["root"]
-                        
-                        return dir_tree
-                    
-                    # 递归显示目录树
-                    def display_tree(node, prefix="", depth=0):
-                        # 获取目录和文件列表
-                        dirs = sorted(node["dirs"].items())
-                        files = node.get("files", [])
-                        
-                        # 根目录文件特殊处理（如果路径以"/"开头，检查是否和当前保存路径相关）
-                        save_path = task.get("savepath", "").rstrip("/")
-                        save_path_parts = save_path.split("/")
-                        save_path_basename = save_path_parts[-1] if save_path else ""
-                        
-                        # 过滤目录 - 如果只有根目录有更新，且不是首次运行或没有新增目录，则不显示子目录
-                        if depth == 0 and has_update_in_root and (not has_update_in_subdir or (is_first_run and len(new_added_dirs) == 0)):
-                            # 在根目录级别，如果只有根目录有更新，则过滤掉所有子目录
-                            dirs = []
-                        
-                        # 先过滤掉空的目录，避免影响后续计算
-                        valid_dirs = []
-                        for dir_name, dir_data in dirs:
-                            dir_files = dir_data.get("files", [])
-                            dir_subdirs = dir_data.get("dirs", {})
-                            # 如果目录既没有文件也没有子目录，跳过
-                            if len(dir_files) == 0 and len(dir_subdirs) == 0:
-                                continue
-                            # 检查目录是否在新增目录列表中或有子文件更新
-                            if is_first_run and dir_name not in new_added_dirs and len(dir_files) == 0:
-                                continue
-                            valid_dirs.append((dir_name, dir_data))
-                        
-                        # 计算总项数（有效目录+文件）
-                        total_items = len(valid_dirs) + len(files)
-                        current_item = 0
-                        
-                        # 处理目录
-                        for i, (dir_name, dir_data) in enumerate(valid_dirs):
-                            current_item += 1
-                            is_dir_last = current_item == total_items
-                            
-                            # 过滤条件：
-                            # 1. 目录名不为空
-                            # 2. 不是保存路径本身
-                            # 3. 不是以"/"开头的完整路径
-                            # 4. 不是保存路径的基本名称
-                            if (dir_name and 
-                                dir_name != save_path and
-                                not dir_name.startswith("/") and
-                                dir_name != save_path_basename):
-                                
-                                dir_prefix = prefix + ("└── " if is_dir_last else "├── ")
-                                add_notify(format_file_display(dir_prefix, "📁", dir_name))
-                                
-                                # 计算子项的前缀，保持树形结构清晰
-                                # 第一个缩进标记使用点号，后续使用空格
-                                if prefix == "":
-                                    # 第一层缩进使用点号开头
-                                    new_prefix = "·   " if is_dir_last else "│   "
-                                else:
-                                    # 后续层级开头保持前缀不变，尾部添加新的缩进标记
-                                    if is_dir_last:
-                                        new_prefix = prefix + "    "  # 最后一项，空格缩进
-                                    else:
-                                        new_prefix = prefix + "│   "  # 非最后一项，使用竖线
-                                
-                                # 递归显示子目录
-                                display_tree(dir_data, new_prefix, depth + 1)
-                        
-                        # 处理文件
-                        sorted_files = sort_nodes(files) if files else []
-
-                        for j, file_node in enumerate(sorted_files):
-                            current_item += 1
-                            is_file_last = current_item == total_items
-                            
-                            # 显示文件
-                            file_prefix = prefix + ("└── " if is_file_last else "├── ")
-                            file_name = remove_file_icons(file_node.tag)
-                            # 关键修复：如果文件被重命名了，使用重命名后的文件名
-                            if file_name in rename_mapping:
-                                file_name = rename_mapping[file_name]
-                            icon = get_file_icon(file_name, is_dir=False)
-                            notify_text = format_file_display(file_prefix, icon, file_name)
-                            add_notify(notify_text)
-                    
-                    # 构建并显示目录树
-                    if has_update_in_root or has_update_in_subdir:
-                        directory_tree = build_directory_tree()
-                        display_tree(directory_tree["root"])
-                        add_notify("")
-                        
-                    # 处理重命名日志，避免显示不必要的路径信息
-                    # 注意：重命名日志将在文件树显示后统一处理和打印
-                
-                add_notify("")
-            
-            
-            
-            # 如果是剧集命名模式并且成功进行了重命名，单独显示排序好的文件列表
-            elif is_rename and task.get("use_episode_naming") and task.get("episode_naming"):
-                # 重新获取文件列表
-                savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
-                dir_file_list = account.ls_dir(account.savepath_fid[savepath])
-
-                # 过滤出非目录的文件
-                file_nodes = [f for f in dir_file_list if not f["dir"]]
-
-                # 获取实际的文件名映射
-                actual_file_names = account.get_actual_file_names_from_directory(task, rename_logs)
-
-                # 从重命名日志提取预期的新旧文件名映射
-                expected_renamed_files = {}
-                for log in rename_logs:
-                    # 格式：重命名: 旧名 → 新名
-                    if "重命名:" in log and " → " in log:
-                        # 先分割出"重命名:"后面的部分
-                        parts = log.split("重命名:", 1)[1].strip()
-                        # 再按箭头分割
-                        if " → " in parts:
-                            old_name, expected_new_name = parts.split(" → ", 1)
-                            # 只处理失败信息，不截断正常文件名
-                            if " 失败，" in expected_new_name:
-                                expected_new_name = expected_new_name.split(" 失败，")[0]
-                            # 去除首尾空格
-                            old_name = old_name.strip()
-                            expected_new_name = expected_new_name.strip()
-                            expected_renamed_files[old_name] = expected_new_name
-                    
-                # 确保至少显示实际存在的文件
-                display_files = []
-
-                # 添加所有实际存在的转存文件
-                for old_name in expected_renamed_files.keys():
-                    # 获取实际的文件名
-                    actual_name = actual_file_names.get(old_name, expected_renamed_files[old_name])
-
-                    # 检查文件是否实际存在于目录中
-                    if any(f["file_name"] == actual_name for f in file_nodes):
-                        if actual_name not in display_files:
-                            display_files.append(actual_name)
-                
-                # 此外，检查是否有新的文件节点（比较节点时间）
-                if not display_files and is_new_tree and hasattr(is_new_tree, 'nodes'):
-                    # 如果有转存文件树，从中提取文件
-                    tree_nodes = is_new_tree.nodes.values()
-                    for node in tree_nodes:
-                        if hasattr(node, 'data') and not node.data.get('is_dir', False):
-                            file_path = node.data.get('path', '')
-                            if file_path:
-                                file_name = os.path.basename(file_path)
-                                if file_name not in display_files:
-                                    display_files.append(file_name)
-                
-                # 还需要检查是否有打印到控制台的转存文件信息（情况：转存后立即重命名）
-                # 无论display_files是否为空都执行此代码，确保能提取到重命名的文件
-                for log in rename_logs:
-                    if "重命名:" in log and " → " in log:
-                        parts = log.split(" → ", 1)
-                        if len(parts) > 1:
-                            new_name = parts[1].strip()
-                            # 过滤掉可能的结束标记，但要确保完整保留文件名
-                            if "\n" in new_name:
-                                new_name = new_name.split("\n")[0].strip()
-                            
-                            # 只有当文件名包含明确的分隔符时才进行分割
-                            # 例如"黑镜 - S07E02.mkv"不应该被分割
-                            if "，" in new_name:
-                                new_name = new_name.split("，")[0].strip()
-                                
-                            # 确保不要错误地只提取文件名的一部分（如"黑镜"）
-                            if " " in new_name and "." in new_name:  # 如果包含空格和扩展名
-                                # 检查这是不是一个完整文件名
-                                if re.search(r'\.\w+$', new_name):  # 检查是否以扩展名结尾
-                                    # 这是一个完整的文件名，不做进一步分割
-                                    pass
-                                else:
-                                    # 不是以扩展名结尾，可能需要进一步处理
-                                    new_name = new_name.split(" ")[0].strip()
-                            
-                            if new_name and new_name not in display_files:
-                                # 额外检查，确保提取的是完整文件名
-                                if "." in new_name:  # 通常文件名应包含扩展名
-                                    display_files.append(new_name)
-                
-                # 如果通过重命名和文件树都没找到文件，使用最新时间排序的文件
-                if not display_files and file_nodes:
-                    # 查找目录中修改时间最新的文件（可能是刚刚转存的）
-                    today = datetime.now().strftime('%Y-%m-%d')
-                    recent_files = []  # 定义并初始化recent_files变量
-                    
-                    # 首先尝试通过修改日期过滤当天的文件
-                    for file in file_nodes:
-                        # 如果有时间戳，转换为日期字符串
-                        if 'updated_at' in file and file['updated_at']:
-                            try:
-                                # 检查时间戳是否在合理范围内 (1970-2100年)
-                                timestamp = file['updated_at']
-                                if timestamp > 4102444800:  # 2100年的时间戳
-                                    # 可能是毫秒级时间戳，尝试转换为秒级
-                                    timestamp = timestamp / 1000
-                                
-                                # 再次检查时间戳是否在合理范围内
-                                if 0 < timestamp < 4102444800:
-                                    update_time = datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d')
-                                    if update_time == today:
-                                        recent_files.append(file)
-                                else:
-                                    print(f"警告: 文件 {file.get('file_name', '未知')} 的时间戳 {file['updated_at']} 超出范围")
-                            except (ValueError, OSError, OverflowError) as e:
-                                print(f"警告: 处理文件 {file.get('file_name', '未知')} 的时间戳时出错: {e}")
-                    
-                    # 如果没有找到当天的文件，至少显示一个最新的文件
-                    if not recent_files and file_nodes:
-                        # 定义安全的排序键函数
-                        def safe_timestamp_key(x):
-                            try:
-                                timestamp = x.get('updated_at', 0)
-                                # 如果时间戳太大，可能是毫秒级时间戳
-                                if timestamp > 4102444800:  # 2100年的时间戳
-                                    timestamp = timestamp / 1000
-                                # 再次检查范围
-                                if timestamp < 0 or timestamp > 4102444800:
-                                    return 0  # 无效时间戳返回0
-                                return timestamp
-                            except (ValueError, TypeError):
-                                return 0  # 无效返回0
-                        
-                        try:
-                            # 按修改时间排序，使用安全的排序函数
-                            recent_files = sorted(file_nodes, key=safe_timestamp_key, reverse=True)
-                        except Exception as e:
-                            print(f"警告: 文件排序时出错: {e}")
-                            # 如果排序出错，直接使用原始列表
-                            recent_files = file_nodes
-                    
-                    # 只取第一个作为显示
-                    if recent_files:
-                        try:
-                            display_files.append(recent_files[0]['file_name'])
-                        except (IndexError, KeyError) as e:
-                            print(f"警告: 获取文件名时出错: {e}")
-                            # 如果出错，尝试添加第一个文件（如果有）
-                            if file_nodes:
-                                try:
-                                    display_files.append(file_nodes[0]['file_name'])
-                                except (KeyError, IndexError):
-                                    print("警告: 无法获取有效的文件名")
-                
-                # 添加成功通知 - 修复问题：确保在有文件时添加通知
-                if display_files:
+                    # 添加成功通知
                     add_notify(f"✅《{task['taskname']}》新增文件:")
                     savepath = task['savepath']
                     add_notify(f"{re.sub(r'/{2,}', '/', f'/{savepath}')}")
                 
-                
-                # 创建episode_pattern函数用于排序
-                def extract_episode_number_local(filename):
-                    # 使用全局的统一提取函数，但优先尝试从episode_naming模式中提取
-                    episode_pattern = task["episode_naming"]
-                    
-                    # 优先尝试全局函数提取
-                    ep_num = extract_episode_number(filename)
-                    if ep_num is not None:
-                        return ep_num
-                    
-                    # 如果全局函数无法提取，尝试从episode_naming模式中提取
-                    if "[]" in episode_pattern:
-                        pattern_parts = episode_pattern.split("[]")
-                        if len(pattern_parts) == 2:
-                            prefix, suffix = pattern_parts
-                            if prefix and filename.startswith(prefix):
-                                number_part = filename[len(prefix):].split(suffix)[0] if suffix else filename[len(prefix):]
-                                if number_part.isdigit():
-                                    return int(number_part)
-                                # 尝试转换中文数字
-                                else:
-                                    arabic_num = chinese_to_arabic(number_part)
-                                    if arabic_num is not None:
-                                        return arabic_num
-                    
-                    # 如果所有方法都失败，返回float('inf')
-                    return float('inf')
-                
-                # 按剧集号排序
-                display_files.sort(key=extract_episode_number_local)
-                
-                # 打印文件列表
-                for idx, file_name in enumerate(display_files):
-                    prefix = "├── " if idx < len(display_files) - 1 else "└── "
-                    # 查找文件信息用于获取图标
-                    file_info = next((f for f in file_nodes if f["file_name"] == file_name or 
-                                    (f["file_name"] in renamed_files and renamed_files[f["file_name"]] == file_name)), None)
-                    if file_info is None:
-                        # 如果找不到对应信息，可能是已重命名文件，使用默认图标
-                        icon = get_file_icon(file_name, is_dir=False)
-                    else:
+                    # 打印文件列表
+                    for idx, file_name in enumerate(display_files):
+                        prefix = "├── " if idx < len(display_files) - 1 else "└── "
+                        file_info = file_nodes[next((i for i, f in enumerate(file_nodes) if f["file_name"] == file_name), 0)]
                         icon = get_file_icon(file_name, is_dir=file_info.get("dir", False))
-                    add_notify(format_file_display(prefix, icon, file_name))
-                
-                # 确保只有在有文件时才添加空行
-                if display_files:
+                        add_notify(format_file_display(prefix, icon, file_name))
                     add_notify("")
-            # 添加正则命名模式的文件树显示逻辑
-            elif is_rename and not is_special_sequence and task.get("pattern") is not None:
-                # 重新获取文件列表
-                savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}")
-                dir_file_list = account.ls_dir(account.savepath_fid[savepath])
-
-                # 过滤出非目录的文件
-                file_nodes = [f for f in dir_file_list if not f["dir"]]
-
-                # 获取实际的文件名映射
-                actual_file_names = account.get_actual_file_names_from_directory(task, rename_logs)
-
-                # 从重命名日志提取预期的新旧文件名映射
-                expected_renamed_files = {}
-                for log in rename_logs:
-                    # 格式：重命名: 旧名 → 新名
-                    match = re.search(r'重命名: (.*?) → (.+?)($|\s|，|失败)', log)
-                    if match:
-                        old_name = match.group(1).strip()
-                        expected_new_name = match.group(2).strip()
-                        expected_renamed_files[old_name] = expected_new_name
-
-                # 只显示实际存在的转存文件
-                display_files = []
-                for old_name in expected_renamed_files.keys():
-                    # 获取实际的文件名
-                    actual_name = actual_file_names.get(old_name, expected_renamed_files[old_name])
-
-                    # 检查文件是否实际存在于目录中
-                    if any(f["file_name"] == actual_name for f in file_nodes):
-                        if actual_name not in display_files:
-                            display_files.append(actual_name)
-                
-                # 如果没有找到任何文件要显示，使用原始逻辑
-                if not display_files:
-                    # 创建一个映射列表，包含所有文件
-                    display_files = [file["file_name"] for file in file_nodes]
-                
-                # 添加成功通知
-                add_notify(f"✅《{task['taskname']}》新增文件:")
-                savepath = task['savepath']
-                add_notify(f"{re.sub(r'/{2,}', '/', f'/{savepath}')}")
-                
-                # 打印文件列表
-                for idx, file_name in enumerate(display_files):
-                    prefix = "├── " if idx < len(display_files) - 1 else "└── "
-                    file_info = file_nodes[next((i for i, f in enumerate(file_nodes) if f["file_name"] == file_name), 0)]
-                    icon = get_file_icon(file_name, is_dir=file_info.get("dir", False))
-                    add_notify(format_file_display(prefix, icon, file_name))
-                add_notify("")
             
-            # 打印重命名日志（文件树之后）
-            if rename_logs:
-                # 处理重命名日志，更新数据库记录
-                account.process_rename_logs(task, rename_logs)
+                # 打印重命名日志（文件树之后）
+                if rename_logs:
+                    # 处理重命名日志，更新数据库记录
+                    account.process_rename_logs(task, rename_logs)
                 
-                # 控制台视觉分隔：若前面未通过 add_notify("") 打印过空行，则补打一行空行
-                try:
-                    if not (NOTIFYS and NOTIFYS[-1] == ""):
+                    # 控制台视觉分隔：若前面未通过 add_notify("") 打印过空行，则补打一行空行
+                    try:
+                        if not (NOTIFYS and NOTIFYS[-1] == ""):
+                            print()
+                    except Exception:
+                        # 兜底：若 NOTIFYS 异常，仍保证有一行空行
                         print()
-                except Exception:
-                    # 兜底：若 NOTIFYS 异常，仍保证有一行空行
-                    print()
                 
-                # 对剧集命名模式和其他模式统一处理重命名日志
-                # 按sort_file_by_name函数的多级排序逻辑排序重命名日志
-                sorted_rename_logs = []
+                    # 对剧集命名模式和其他模式统一处理重命名日志
+                    # 按sort_file_by_name函数的多级排序逻辑排序重命名日志
+                    sorted_rename_logs = []
                 
-                for log in rename_logs:
-                    # 提取新文件名（格式：重命名: 旧名 → 新名）
-                    # 使用更精确的字符串分割方法，确保能捕获完整的文件名
-                    if "重命名:" in log and " → " in log:
-                        parts = log.split("重命名:", 1)[1].strip()
-                        if " → " in parts:
-                            _, new_name = parts.split(" → ", 1)
+                    for log in rename_logs:
+                        # 提取新文件名（格式：重命名: 旧名 → 新名）
+                        # 使用更精确的字符串分割方法，确保能捕获完整的文件名
+                        if "重命名:" in log and " → " in log:
+                            parts = log.split("重命名:", 1)[1].strip()
+                            if " → " in parts:
+                                _, new_name = parts.split(" → ", 1)
                             
-                            # 只处理失败信息，不截断正常文件名
-                            if " 失败，" in new_name:
-                                new_name = new_name.split(" 失败，")[0]
+                                # 只处理失败信息，不截断正常文件名
+                                if " 失败，" in new_name:
+                                    new_name = new_name.split(" 失败，")[0]
                             
-                            # 去除首尾空格
-                            new_name = new_name.strip()
+                                # 去除首尾空格
+                                new_name = new_name.strip()
                             
-                            # 使用sort_file_by_name函数获取排序值
-                            sort_tuple = sort_file_by_name(new_name)
-                            sorted_rename_logs.append((sort_tuple, log))
-                    else:
-                        # 没找到箭头或格式不符的日志放在最后
-                        sorted_rename_logs.append(((float('inf'), float('inf'), float('inf'), 0), log))
+                                # 使用sort_file_by_name函数获取排序值
+                                sort_tuple = sort_file_by_name(new_name)
+                                sorted_rename_logs.append((sort_tuple, log))
+                        else:
+                            # 没找到箭头或格式不符的日志放在最后
+                            sorted_rename_logs.append(((float('inf'), float('inf'), float('inf'), 0), log))
                 
-                # 按sort_file_by_name返回的排序元组排序
-                sorted_rename_logs.sort(key=lambda x: x[0])
+                    # 按sort_file_by_name返回的排序元组排序
+                    sorted_rename_logs.sort(key=lambda x: x[0])
                 
-                # 打印排序后的日志
-                for _, log in sorted_rename_logs:
-                    print(log)
+                    # 打印排序后的日志
+                    for _, log in sorted_rename_logs:
+                        print(log)
             
-            # 补充任务的插件配置
-            def merge_dicts(a, b):
-                result = a.copy()
-                for key, value in b.items():
-                    if (
-                        key in result
-                        and isinstance(result[key], dict)
-                        and isinstance(value, dict)
-                    ):
-                        result[key] = merge_dicts(result[key], value)
-                    elif key not in result:
-                        result[key] = value
-                return result
+                # 补充任务的插件配置
+                def merge_dicts(a, b):
+                    result = a.copy()
+                    for key, value in b.items():
+                        if (
+                            key in result
+                            and isinstance(result[key], dict)
+                            and isinstance(value, dict)
+                        ):
+                            result[key] = merge_dicts(result[key], value)
+                        elif key not in result:
+                            result[key] = value
+                    return result
 
-            task["addition"] = merge_dicts(
-                task.get("addition", {}), task_plugins_config
-            )
+                task["addition"] = merge_dicts(
+                    task.get("addition", {}), task_plugins_config
+                )
             
-            # 为任务添加剧集模式配置
-            if task.get("use_episode_naming") and task.get("episode_naming"):
-                task["config_data"] = {
-                    "episode_patterns": CONFIG_DATA.get("episode_patterns", [])
-                }
-            # 调用插件
-            if is_new_tree or is_rename:
-                print()
-                print(f"🧩 调用插件")
-                for plugin_name, plugin in plugins.items():
-                    if plugin.is_active and (is_new_tree or is_rename):
-                        task = (
-                            plugin.run(task, account=account, tree=is_new_tree, rename_logs=rename_logs) or task
-                        )
-            elif is_new_tree is False:  # 明确没有新文件
-                print(f"任务完成: 没有新的文件需要转存")
+                # 为任务添加剧集模式配置
+                if task.get("use_episode_naming") and task.get("episode_naming"):
+                    task["config_data"] = {
+                        "episode_patterns": CONFIG_DATA.get("episode_patterns", [])
+                    }
+                # 调用插件
+                if is_new_tree or is_rename:
+                    print()
+                    print(f"🧩 调用插件")
+                    for plugin_name, plugin in plugins.items():
+                        if plugin.is_active and (is_new_tree or is_rename):
+                            task = (
+                                plugin.run(task, account=account, tree=is_new_tree, rename_logs=rename_logs) or task
+                            )
+                elif is_new_tree is False:  # 明确没有新文件
+                    print(f"任务完成: 没有新的文件需要转存")
+    finally:
+        for _task, _saved_update_subdir in _saved_update_subdirs:
+            if _saved_update_subdir:
+                _task["update_subdir"] = _saved_update_subdir
+            else:
+                _task.pop("update_subdir", None)
     print()
 
 

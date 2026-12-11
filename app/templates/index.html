@@ -755,7 +755,7 @@
               </div>
             </div>
             <div class="form-group">
-              <div class="input-group" title="每次转存最多读取多少个分享。任务里填写的分享链接也算在内，夸克和 115 共用">
+              <div class="input-group" title="每次转存最多读取多少个分享。夸克和 115 共用">
                 <div class="input-group-prepend">
                   <span class="input-group-text">候选分享数量</span>
                 </div>
@@ -869,7 +869,7 @@
                 <div class="input-group-prepend">
                   <span class="input-group-text">自动解压压缩包</span>
                 </div>
-                <select class="form-control" v-model="formData.task_settings.auto_extract_archive" title="启用后，转存压缩包时将自动进行云解压（仅限夸克高级会员），支持zip、rar、7z、tar、gz等格式，若压缩包过大无法完成云解压，可通过夸克客户端进行解压">
+                <select class="form-control" v-model="formData.task_settings.auto_extract_archive" title="只对夸克网盘生效。启用后，转存压缩包时将自动进行云解压（仅限夸克高级会员），支持zip、rar、7z、tar、gz等格式，若压缩包过大无法完成云解压，可通过夸克客户端进行解压">
                   <option value="keep_structure_keep_archive">保持原目录结构，保留压缩包</option>
                   <option value="flat_files_keep_archive">扁平化提取文件，保留压缩包</option>
                   <option value="keep_structure_delete_archive">保持原目录结构，删除压缩包</option>
@@ -1338,14 +1338,13 @@
                       <button v-if="key==='refresh_plex' && formData.plugins && formData.plugins.plex && formData.plugins.plex.url && formData.plugins.plex.token && formData.plugins.plex.quark_root_path && formData.button_display.refresh_plex !== 'disabled'" type="button" class="btn btn-outline-plex" :class="{'hover-only': formData.button_display.refresh_plex === 'hover'}" @click="refreshPlexLibrary(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="刷新Plex媒体库"><img src="./static/images/Plex.svg" class="plex-icon"></button>
                       <button v-else-if="key==='refresh_alist' && formData.plugins && formData.plugins.alist && formData.plugins.alist.url && formData.plugins.alist.token && formData.plugins.alist.storage_id && formData.button_display.refresh_alist !== 'disabled'" type="button" class="btn btn-outline-alist" :class="{'hover-only': formData.button_display.refresh_alist === 'hover'}" @click="refreshAlistDirectory(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="刷新AList目录"><img src="https://cdn.jsdelivr.net/gh/alist-org/logo@main/logo.svg" class="alist-icon"></button>
                       <template v-else-if="key==='run_task'">
-                        <button type="button" class="btn btn-outline-primary" :class="{'hover-only': formData.button_display.run_task === 'hover'}" @click="runScriptNow(task.__originalIndex !== undefined ? task.__originalIndex : index)" :title="task.shareurl_ban ? '已保存的分享失效，运行时会搜索其他分享' : '运行此任务'"><i class="bi bi-caret-right"></i></button>
+                        <button type="button" class="btn btn-outline-primary" :class="{'hover-only': formData.button_display.run_task === 'hover'}" @click="runScriptNow(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="运行此任务"><i class="bi bi-caret-right"></i></button>
                       </template>
                       <button v-else-if="key==='delete_task'" type="button" class="btn btn-outline-danger" :class="{'hover-only': formData.button_display.delete_task === 'hover'}" @click="removeTask(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="删除此任务"><i class="bi bi-trash3"></i></button>
                     </template>
                   </div>
                 </div>
                 <div class="collapse ml-3" :id="'collapse_'+index">
-                  <div class="alert alert-warning" role="alert" v-if="task.shareurl_ban" v-html="formatShareUrlBanMessage(task.shareurl_ban) || task.shareurl_ban"></div>
                   <div class="form-group row">
                     <label class="col-sm-2 col-form-label">任务名称</label>
                     <div class="col-sm-10">
@@ -1373,20 +1372,6 @@
                         <option value="quark">夸克网盘</option>
                         <option value="115">115网盘</option>
                       </select>
-                    </div>
-                  </div>
-                  <div class="form-group row" title="可以不填。运行时按任务名称搜索多个分享，只补保存目录里还没有的集。填写时仍支持子目录链接和提取码">
-                    <label class="col-sm-2 col-form-label">分享链接</label>
-                    <div class="col-sm-10">
-                      <div class="input-group">
-                        <input type="text" name="shareurl[]" class="form-control" v-model="task.shareurl" placeholder="可选，留空则按任务名称自动补全" @blur="changeShareurl(task)">
-                        <div class="input-group-append" v-if="task.shareurl">
-                          <button type="button" class="btn btn-outline-secondary" @click="fileSelect.selectDir=true;fileSelect.previewRegex=false;showShareSelect(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="选择需转存的文件夹"><i class="bi bi-folder"></i></button>
-                          <div class="input-group-text">
-                            <a target="_blank" :href="task.shareurl"><i class="bi bi-link-45deg"></i></a>
-                          </div>
-                        </div>
-                      </div>
                     </div>
                   </div>
                   <div class="form-group row">
@@ -1452,25 +1437,7 @@
                     </div>
                   </div>
 
-                  <div class="form-group row" title="只转存比选中文件更新的文件，请在符合筛选条件的文件中进行选择，在更换分享链接时非常有用">
-                    <label class="col-sm-2 col-form-label">起始文件</label>
-                    <div class="col-sm-10">
-                      <div class="input-group">
-                        <input type="text" class="form-control" placeholder="可选，只转存比此文件更新的文件，请在符合筛选条件的文件中进行选择" name="startfid[]" v-model="task.startfid">
-                        <div class="input-group-append" v-if="task.shareurl">
-                          <button class="btn btn-outline-secondary" type="button" @click="fileSelect.selectDir=false;fileSelect.previewRegex=false;showShareSelect(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="选择起始文件"><i class="bi bi-folder"></i></button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="form-group row" title="匹配到的目录及其所有子目录、文件都会参与更新，并应用与根目录相同的正则命名和过滤规则（剧集、顺序命名仅支持对根目录文件重命名）。目录是逐级索引的，无法直接指定某个深层目录；目录层级或文件数量过多时会明显增加扫描耗时，慎用.*">
-                    <label class="col-sm-2 col-form-label">更新目录</label>
-                    <div class="col-sm-10">
-                      <input type="text" name="update_subdir[]" class="form-control" v-model="task.update_subdir" placeholder="可选，输入需要更新的子目录的文件夹名称（或正则表达式），多个项目用竖线分隔，如：4K|1080P">
-                    </div>
-                  </div>
-
-                  <div class="form-group row" title="启用后，转存压缩包时将自动进行云解压（仅限夸克高级会员），支持zip、rar、7z、tar、gz等格式，若压缩包过大无法完成云解压，可通过夸克客户端进行解压，任务级设置优先于全局设置，查阅Wiki了解详情">
+                  <div v-if="taskProviderOf(task) === 'quark'" class="form-group row" title="只对夸克网盘生效。启用后，转存压缩包时将自动进行云解压（仅限夸克高级会员），支持zip、rar、7z、tar、gz等格式，若压缩包过大无法完成云解压，可通过夸克客户端进行解压，任务级设置优先于全局设置">
                     <label class="col-sm-2 col-form-label">自动解压</label>
                     <div class="col-sm-10">
                       <select class="form-control" v-model="task.auto_extract_archive" title="启用后，转存压缩包时将自动进行云解压（仅限夸克高级会员），支持zip、rar、7z、tar、gz等格式，若压缩包过大无法完成云解压，可通过夸克客户端进行解压，任务级设置优先于全局设置，查阅Wiki了解详情">
@@ -1548,7 +1515,7 @@
                     <!-- 按钮行容器：自动补位布局 -->
                     <div class="discovery-actions-row" style="top: 8px;" v-if="tasklistPosterLoaded[task.taskname]">
                       <!-- 运行此任务按钮（正常状态） -->
-                      <div class="discovery-refresh-metadata tasklist-run-btn" @click.stop="runScriptNow(task.__originalIndex !== undefined ? task.__originalIndex : index)" :title="task.shareurl_ban ? '已保存的分享失效，运行时会搜索其他分享' : '运行此任务'">
+                      <div class="discovery-refresh-metadata tasklist-run-btn" @click.stop="runScriptNow(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="运行此任务">
                         <i class="bi bi-caret-right"></i>
                       </div>
                       <div class="discovery-edit-metadata tasklist-delete-btn" @click.stop="removeTask(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="删除此任务">
@@ -2961,7 +2928,6 @@
             <div class="alert alert-warning" v-if="createTask.error" v-html="createTask.error"></div>
             <div v-else>
               <!-- 直接复制任务配置的完整代码 -->
-              <div class="alert alert-warning" role="alert" v-if="createTask.taskData.shareurl_ban" v-html="formatShareUrlBanMessage(createTask.taskData.shareurl_ban) || createTask.taskData.shareurl_ban"></div>
               <div class="form-group row">
                 <label class="col-sm-2 col-form-label">任务名称</label>
                 <div class="col-sm-10">
@@ -2989,20 +2955,6 @@
                     <option value="quark">夸克网盘</option>
                     <option value="115">115网盘</option>
                   </select>
-                </div>
-              </div>
-              <div class="form-group row" title="可以不填。运行时按任务名称搜索多个分享，只补保存目录里还没有的集。填写时仍支持子目录链接和提取码">
-                <label class="col-sm-2 col-form-label">分享链接</label>
-                <div class="col-sm-10">
-                  <div class="input-group">
-                    <input type="text" name="shareurl[]" class="form-control" v-model="createTask.taskData.shareurl" placeholder="可选，留空则按任务名称自动补全" @blur="changeShareurl(createTask.taskData)" @input="onEditTaskShareurlInput">
-                    <div class="input-group-append" v-if="createTask.taskData.shareurl">
-                      <button type="button" class="btn btn-outline-secondary" @click="fileSelect.selectDir=true;fileSelect.previewRegex=false;showShareSelect(-1)" title="选择需转存的文件夹"><i class="bi bi-folder"></i></button>
-                      <div class="input-group-text">
-                        <a target="_blank" :href="createTask.taskData.shareurl"><i class="bi bi-link-45deg"></i></a>
-                      </div>
-                    </div>
-                  </div>
                 </div>
               </div>
               <div class="form-group row">
@@ -3068,25 +3020,7 @@
                 </div>
               </div>
 
-              <div class="form-group row" title="只转存比选中文件更新的文件，请在符合筛选条件的文件中进行选择，在更换分享链接时非常有用">
-                <label class="col-sm-2 col-form-label">起始文件</label>
-                <div class="col-sm-10">
-                  <div class="input-group">
-                    <input type="text" class="form-control" placeholder="可选，只转存比此文件更新的文件，请在符合筛选条件的文件中进行选择" name="startfid[]" v-model="createTask.taskData.startfid">
-                    <div class="input-group-append" v-if="createTask.taskData.shareurl">
-                      <button class="btn btn-outline-secondary" type="button" @click="fileSelect.selectDir=false;fileSelect.previewRegex=false;showShareSelect(-1)" title="选择起始文件"><i class="bi bi-folder"></i></button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div class="form-group row" title="匹配到的目录及其所有子目录、文件都会参与更新，并应用与根目录相同的正则命名和过滤规则（剧集、顺序命名仅支持对根目录文件重命名）。目录是逐级索引的，无法直接指定某个深层目录；目录层级或文件数量过多时会明显增加扫描耗时，慎用.*">
-                <label class="col-sm-2 col-form-label">更新目录</label>
-                <div class="col-sm-10">
-                  <input type="text" name="update_subdir[]" class="form-control" v-model="createTask.taskData.update_subdir" placeholder="可选，输入需要更新的子目录的文件夹名称（或正则表达式），多个项目用竖线分隔，如：4K|1080P">
-                </div>
-              </div>
-
-              <div class="form-group row" title="启用后，转存压缩包时将自动进行云解压（仅限夸克高级会员），支持zip、rar、7z、tar、gz等格式，若压缩包过大无法完成云解压，可通过夸克客户端进行解压，任务级设置优先于全局设置，查阅Wiki了解详情">
+              <div v-if="taskProviderOf(createTask.taskData) === 'quark'" class="form-group row" title="只对夸克网盘生效。启用后，转存压缩包时将自动进行云解压（仅限夸克高级会员），支持zip、rar、7z、tar、gz等格式，若压缩包过大无法完成云解压，可通过夸克客户端进行解压，任务级设置优先于全局设置">
                 <label class="col-sm-2 col-form-label">自动解压</label>
                 <div class="col-sm-10">
                   <select class="form-control" v-model="createTask.taskData.auto_extract_archive" title="启用后，转存压缩包时将自动进行云解压（仅限夸克高级会员），支持zip、rar、7z、tar、gz等格式，若压缩包过大无法完成云解压，可通过夸克客户端进行解压，任务级设置优先于全局设置，查阅Wiki了解详情">
@@ -3138,14 +3072,8 @@
             </div>
           </div>
           <div class="modal-footer">
-            <div class="file-selection-info mr-auto" v-if="createTask.isEditMode && createTask.taskData.shareurl" style="color: var(--dark-text-color); font-size: 0.875rem; line-height: 1.5;">
-              {{ getEditTaskShareAuthorFooterText() }}
-            </div>
-            <div class="file-selection-info mr-auto" v-else-if="createTask.movieData" style="color: var(--dark-text-color); font-size: 0.875rem; line-height: 1.5;">
+            <div class="file-selection-info mr-auto" v-if="createTask.movieData" style="color: var(--dark-text-color); font-size: 0.875rem; line-height: 1.5;">
               {{ createTask.movieData.title + (createTask.movieData.year ? ' (' + createTask.movieData.year + ')' : '') }}
-            </div>
-            <div class="file-selection-info mr-auto" v-else-if="isTaskListCreateMode() && createTask.taskData.shareurl" style="color: var(--dark-text-color); font-size: 0.875rem; line-height: 1.5;">
-              {{ getCreateTaskListShareAuthorFooterText() }}
             </div>
             <button type="button" class="btn btn-primary btn-cancel" @click="cancelCreateTask">取消</button>
             <template v-if="createTask.isEditMode">
@@ -9304,8 +9232,7 @@
         },
         // 添加一个检查分享链接状态的方法
         checkShareUrlStatus() {
-          // 只在任务列表页面检查
-          if (this.activeTab !== 'tasklist') return;
+          return;
 
           // 遍历所有任务
           this.formData.tasklist.forEach((task, index) => {
@@ -12689,6 +12616,10 @@
         showShareSelect(index, shareurl = null) {
           const task = index === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[index];
           if (!this.sharePreviewReady(task)) return;
+          if (!String(shareurl || (task && task.shareurl) || '').trim()) {
+            this.showToast('这个任务按名称自动搜索，没有单独的分享可以预览');
+            return;
+          }
           this.fileSelect.selectShare = true;
           this.fileSelect.fileList = [];
           this.fileSelect.paths = [];
