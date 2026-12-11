@@ -984,6 +984,21 @@ def _season_from_text(text: str):
     return _CN_SEASON_NUM.get(token)
 
 
+def progress_record_name(filename: str, context: str = "") -> str:
+    """转存记录用来统计已转存集数的名字。已有 SxxExx 时保留原名，否则按季目录补上。"""
+    text = str(filename or "")
+    if re.search(r"[Ss]\d{1,2}[ ._-]*[Ee]\d", text):
+        return text
+    season, episode = parse_season_episode(text, context)
+    if episode <= 0:
+        return text
+    ext = ""
+    dot = text.rfind(".")
+    if dot > 0:
+        ext = text[dot:]
+    return f"S{int(season or 1):02d}E{int(episode):02d}{ext}"
+
+
 def parse_season_episode(name: str, context: str = ""):
     """从文件名识别季和集。识别不到季时再看所在目录名。返回 (season|None, episode)。"""
     text = str(name or "")

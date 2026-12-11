@@ -512,6 +512,16 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(tmdb_name_season_folder("庆余年 (2019) - S02E03.mkv", False), "")
         self.assertEqual(season_folder_name(2), "Season 02")
 
+    def test_saved_record_name_keeps_episode_for_progress(self):
+        from app.sdk.pan115_share import progress_record_name
+
+        self.assertEqual(progress_record_name("02.mkv", "第二季"), "S02E02.mkv")
+        self.assertEqual(
+            progress_record_name("庆余年 (2019) - S01E05.mkv"),
+            "庆余年 (2019) - S01E05.mkv",
+        )
+        self.assertEqual(progress_record_name("海报.jpg", "第一季"), "海报.jpg")
+
     def test_upload_payload_can_be_built(self):
         packed = make_upload_payload({
             "userid": 1,

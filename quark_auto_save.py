@@ -6127,6 +6127,68 @@ def _quality_text(task):
     return _QUALITY_PRIORITY_LABELS.get(priority, priority)
 
 
+def _record_saved_files(task, files):
+    """把刚转存成功的正片写入转存记录，任务列表的已转存集数会跟着变。"""
+    task_name = str((task or {}).get("taskname") or "").strip()
+    if not task_name:
+        return 0
+    try:
+        from app.sdk.db import RecordDB
+        from app.sdk.pan115_share import is_cross_fill_media, is_subtitle_file, progress_record_name
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app.sdk.db import RecordDB
+        from app.sdk.pan115_share import is_cross_fill_media, is_subtitle_file, progress_record_name
+    rows = []
+    for item in files or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("file_name") or "").strip()
+        if not name or is_subtitle_file(name) or not is_cross_fill_media(name):
+            continue
+        renamed = progress_record_name(name, item.get("context_name") or "")
+        ext = os.path.splitext(name)[1].lower().lstrip(".")
+        try:
+            size = int(item.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        folder = str(item.get("folder") or "").strip().strip("/")
+        save_path = _join_save_dir(task.get("savepath") or "", folder)
+        rows.append((name, renamed or name, size, str(item.get("fid") or ""), ext, save_path))
+    if not rows:
+        return 0
+    now_ms = int(time.time() * 1000)
+    now_s = int(time.time())
+    db = RecordDB()
+    try:
+        for original_name, renamed_to, size, file_id, file_type, save_path in rows:
+            db.add_record(
+                task_name=task_name,
+                original_name=original_name,
+                renamed_to=renamed_to,
+                file_size=size,
+                modify_date=now_s,
+                file_id=file_id,
+                file_type=file_type,
+                save_path=save_path,
+                transfer_time=now_ms,
+            )
+    finally:
+        db.close()
+    try:
+        port = os.environ.get("PORT", "5005")
+        base_url = os.environ.get("CALENDAR_SERVER_BASE", f"http://127.0.0.1:{port}")
+        requests.post(
+            f"{base_url}/api/calendar/metrics/sync_task",
+            json={"task_name": task_name},
+            timeout=1,
+        )
+    except Exception:
+        pass
+    print(f"已记入转存记录 {len(rows)} 个")
+    return len(rows)
+
+
 def _join_save_dir(savepath, folder):
     base = str(savepath or "").strip().strip("/")
     folder = str(folder or "").strip().strip("/")
@@ -6355,6 +6417,7 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
                 stoken=item.get("stoken") or "",
                 share_fid=item.get("fid") or "",
                 share_fid_token=item.get("share_fid_token") or "",
+                context_name=item.get("context_name") or "",
             )
             if not job.get("share_fid") or not job.get("pwd_id"):
                 job["status"] = "failed"
@@ -6553,24 +6616,35 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
                 if key not in grouped:
                     grouped[key] = []
                     order.append(key)
-                grouped[key].append(fid)
+                grouped[key].append(item)
             received = 0
             duplicated = 0
             errors = []
+            saved_files = []
             season_cids = {"": dest_cid}
             for url, folder in order:
+                chunk_items = grouped[(url, folder)]
+                fids = [str(item.get("fid") or "") for item in chunk_items if item.get("fid")]
                 try:
                     target_cid = season_cids.get(folder)
                     if target_cid is None:
                         target_cid = ensure_115_save_dir(cookie, _join_save_dir(task.get("savepath") or "", folder), rate)
                         season_cids[folder] = target_cid
                         print(f"季目录: {folder}")
-                    result = receive_115_share(cookie, url, target_cid, grouped[(url, folder)], rate)
-                    received += int(result.get("received") or 0)
+                    result = receive_115_share(cookie, url, target_cid, fids, rate)
+                    got = int(result.get("received") or 0)
+                    received += got
                     duplicated += int(result.get("duplicated") or 0)
+                    if got:
+                        for item in chunk_items:
+                            saved = dict(item)
+                            saved["folder"] = folder
+                            saved_files.append(saved)
                 except Exception as exc:
                     errors.append(str(exc))
                     print(f"转存分享失败 {_115_share_key(url)}: {exc}")
+            if saved_files:
+                _record_saved_files(task, saved_files)
             if received:
                 message = f"跨集补全完成，新增 {received} 个文件"
                 if duplicated:

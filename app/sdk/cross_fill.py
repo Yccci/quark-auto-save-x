@@ -460,7 +460,7 @@ def new_job(taskname, file_name, size, quark_fid, target_cid, savepath, **extra)
         "created_at": now,
         "updated_at": now,
     }
-    for key in ("source_name", "pwd_id", "stoken", "share_fid", "share_fid_token"):
+    for key in ("source_name", "pwd_id", "stoken", "share_fid", "share_fid_token", "context_name"):
         value = str((extra or {}).get(key) or "").strip()
         if value:
             job[key] = value

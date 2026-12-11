@@ -2636,6 +2636,7 @@ def _run_one_cross_fill(job):
     finished = execute_job(job, account, cookie_115, cross_fill_settings(cfg), store)
     if (finished or {}).get("status") == "done":
         delete_empty_transit_folder(account, (finished or {}).get("taskname"))
+        _record_cross_fill_save(finished or job)
         _trigger_transfer_plugins(finished or job, account)
     logging.info(f"跨盘补源后台结束: {file_name} {(finished or {}).get('message') or ''}")
 
@@ -2655,6 +2656,39 @@ def _load_transfer_plugins(cfg):
     _transfer_plugin_cache["plugins"] = plugins
     _transfer_plugin_cache["defaults"] = defaults
     return plugins, defaults
+
+
+def _record_cross_fill_save(job):
+    """跨盘补源上传成功后写入转存记录，已转存集数按这个文件的集号更新。"""
+    task_name = str((job or {}).get("taskname") or "").strip()
+    file_name = str((job or {}).get("file_name") or "").strip()
+    if not task_name or not file_name:
+        return
+    try:
+        from sdk.pan115_share import is_cross_fill_media, is_subtitle_file, progress_record_name
+        if is_subtitle_file(file_name) or not is_cross_fill_media(file_name):
+            return
+        renamed = progress_record_name(file_name, (job or {}).get("context_name") or "")
+        original = str((job or {}).get("source_name") or file_name)
+        ext = os.path.splitext(file_name)[1].lower().lstrip(".")
+        db = RecordDB()
+        try:
+            db.add_record(
+                task_name=task_name,
+                original_name=original,
+                renamed_to=renamed or file_name,
+                file_size=int((job or {}).get("size") or 0),
+                modify_date=int(time.time()),
+                file_id=str((job or {}).get("quark_fid") or (job or {}).get("share_fid") or ""),
+                file_type=ext,
+                save_path=str((job or {}).get("savepath") or ""),
+            )
+        finally:
+            db.close()
+        recompute_task_metrics_and_notify(task_name)
+        logging.info(f"跨盘补源已记入转存记录: {task_name} {renamed or file_name}")
+    except Exception as exc:
+        logging.warning(f"跨盘补源写入转存记录失败: {exc}")
 
 
 def _trigger_transfer_plugins(job, account):
