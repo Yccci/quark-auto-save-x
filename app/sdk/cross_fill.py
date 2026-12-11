@@ -18,10 +18,10 @@ from .pan115_upload import UploadFailed, UploadRateLimited, upload_file
 DEFAULT_TMP_PATH = "/app/Tmp"
 DEFAULT_INTERVAL_SECONDS = 15
 DEFAULT_MAX_FILES = 0
-DEFAULT_DOWNLOAD_PARALLEL = 4
+DEFAULT_DOWNLOAD_PARALLEL = 8
 DEFAULT_DOWNLOAD_FILES = 1
 DEFAULT_BACKOFF_SECONDS = 300
-SEGMENT_BYTES = 10 * 1024 * 1024
+SEGMENT_BYTES = 32 * 1024 * 1024
 PART_RETRIES = 3
 READ_BUFFER = 64 * 1024
 QUARK_CLIENT_UA = (
@@ -44,6 +44,13 @@ _upload_lock = threading.Lock()
 _upload_done_at = 0.0
 
 
+def _download_parallel(value):
+    """旧默认 4 提升到 8。其余仍限制在 1 到 8。"""
+    if value in (None, "", 4, "4"):
+        return DEFAULT_DOWNLOAD_PARALLEL
+    return _clamp_int(value, DEFAULT_DOWNLOAD_PARALLEL, 1, 8)
+
+
 def _clamp_int(value, fallback, low, high):
     try:
         number = int(float(fallback if value in (None, "") else value))
@@ -59,7 +66,7 @@ def cross_fill_settings(config):
         "tmp_path": path,
         "file_interval_seconds": _clamp_int(data.get("cross_fill_file_interval_seconds"), DEFAULT_INTERVAL_SECONDS, 5, 600),
         "max_files": _cross_fill_max_files(data.get("cross_fill_max_files")),
-        "download_parallel": _clamp_int(data.get("cross_fill_download_parallel"), DEFAULT_DOWNLOAD_PARALLEL, 1, 8),
+        "download_parallel": _download_parallel(data.get("cross_fill_download_parallel")),
         "download_files": _clamp_int(data.get("cross_fill_download_files"), DEFAULT_DOWNLOAD_FILES, 1, 5),
         "backoff_seconds": _clamp_int(data.get("cross_fill_backoff_seconds"), DEFAULT_BACKOFF_SECONDS, 30, 3600),
     }
