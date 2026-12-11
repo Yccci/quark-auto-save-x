@@ -3172,6 +3172,7 @@ class Quark:
         if task.get("filterwords"):
             share_file_list = advanced_filter_files(share_file_list, task["filterwords"])
         share_file_list = _filter_by_video_qualities(share_file_list, task.get("video_qualities"))
+        share_file_list = _filter_by_tmdb_episodes(share_file_list, task, subdir_path)
 
         # 获取目标目录文件列表
         savepath = re.sub(r"/{2,}", "/", f"/{task['savepath']}{subdir_path}")
@@ -5555,6 +5556,46 @@ def _filter_by_video_qualities(file_list, qualities):
     ]
 
 
+def _filter_by_tmdb_episodes(file_list, task, context=""):
+    if not file_list or not isinstance(task, dict):
+        return file_list
+    try:
+        tmdb_id = int(task.get("tmdb_id") or 0)
+    except (TypeError, ValueError):
+        tmdb_id = 0
+    if tmdb_id <= 0:
+        return file_list
+    media_type = str(task.get("tmdb_media_type") or "")
+    counts = task.get("tmdb_episode_counts") or {}
+    if media_type != "movie" and not counts:
+        return file_list
+    try:
+        from app.sdk.pan115_share import file_allowed_by_tmdb
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app.sdk.pan115_share import file_allowed_by_tmdb
+    kept = [
+        item for item in file_list
+        if item.get("dir") or file_allowed_by_tmdb(item.get("file_name") or "", counts, media_type, context)
+    ]
+    skipped = len(file_list) - len(kept)
+    if skipped:
+        print(f"按 TMDB 集数跳过 {skipped} 个文件")
+    return kept
+
+
+def _tmdb_episode_bounds(task):
+    if not isinstance(task, dict):
+        return None, ""
+    try:
+        tmdb_id = int(task.get("tmdb_id") or 0)
+    except (TypeError, ValueError):
+        tmdb_id = 0
+    if tmdb_id <= 0:
+        return None, ""
+    return task.get("tmdb_episode_counts") or {}, str(task.get("tmdb_media_type") or "")
+
+
 def _115_share_key(url):
     match = re.search(r"/s/([^?#/\s]+)", str(url or ""), flags=re.IGNORECASE)
     return match.group(1).lower() if match else str(url or "").strip().lower()
@@ -5637,13 +5678,14 @@ def _115_dir_rank(name, qualities):
     return 2
 
 
-def _115_take_files(entries, share_url):
+def _115_take_files(entries, share_url, context_name=""):
     files = []
     for item in entries or []:
         if not isinstance(item, dict) or item.get("dir"):
             continue
         copied = dict(item)
         copied["share_url"] = share_url
+        copied["context_name"] = context_name
         files.append(copied)
     return files
 
@@ -5676,7 +5718,7 @@ def _collect_115_share_files(share_url, cookie, rate, cache_ttl, qualities, star
     for folder in folders[:_115_SUBDIR_LIMIT]:
         child_url = _115_child_share_url(share_url, folder.get("fid"), folder.get("file_name"))
         child_entries = list((fetch(child_url).get("list") or []))
-        files.extend(_115_take_files(child_entries, child_url))
+        files.extend(_115_take_files(child_entries, child_url, folder.get("file_name")))
         season_folders = [
             item for item in child_entries
             if isinstance(item, dict) and item.get("dir") and _SEASON_DIR_RE.search(str(item.get("file_name") or ""))
@@ -5687,7 +5729,7 @@ def _collect_115_share_files(share_url, cookie, rate, cache_ttl, qualities, star
             nested_budget -= 1
             season_url = _115_child_share_url(child_url, season.get("fid"), season.get("file_name"))
             season_entries = list((fetch(season_url).get("list") or []))
-            files.extend(_115_take_files(season_entries, season_url))
+            files.extend(_115_take_files(season_entries, season_url, season.get("file_name")))
     return files
 
 
@@ -5705,6 +5747,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
         from app.sdk.pan115_share import (
             choose_files_to_receive,
             ensure_115_save_dir,
+            file_allowed_by_tmdb,
             is_115_share_url,
             list_115_own_filenames,
             receive_115_share,
@@ -5714,6 +5757,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
         from app.sdk.pan115_share import (
             choose_files_to_receive,
             ensure_115_save_dir,
+            file_allowed_by_tmdb,
             is_115_share_url,
             list_115_own_filenames,
             receive_115_share,
@@ -5785,6 +5829,21 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
                     print(f"读取分享失败 {_115_share_key(url)}: {exc}")
             if task.get("filterwords"):
                 candidates = advanced_filter_files(candidates, task.get("filterwords"))
+            episode_counts, media_type = _tmdb_episode_bounds(task)
+            if episode_counts is not None:
+                before = len(candidates)
+                candidates = [
+                    item for item in candidates
+                    if item.get("dir") or file_allowed_by_tmdb(
+                        item.get("file_name") or "",
+                        episode_counts,
+                        media_type,
+                        item.get("context_name") or "",
+                    )
+                ]
+                skipped = before - len(candidates)
+                if skipped:
+                    print(f"按 TMDB 集数跳过 {skipped} 个文件")
             if not candidates:
                 message = "没有读到可转存的文件"
                 print(message)
@@ -5792,7 +5851,13 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
                 continue
             dest_cid = ensure_115_save_dir(cookie, task.get("savepath") or "", rate)
             existing = list_115_own_filenames(cookie, dest_cid, rate)
-            chosen = choose_files_to_receive(candidates, existing, task.get("video_qualities"))
+            chosen = choose_files_to_receive(
+                candidates,
+                existing,
+                task.get("video_qualities"),
+                episode_counts,
+                media_type,
+            )
             print(f"候选文件 {len(candidates)} 个，保存目录已有 {len(existing)} 个文件，准备补 {len(chosen)} 个")
             if not chosen:
                 message = "没有需要补的剧集，已有文件已跳过"

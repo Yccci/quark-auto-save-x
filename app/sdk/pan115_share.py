@@ -509,17 +509,126 @@ def matches_selected_qualities(name: str, selected) -> bool:
 
 
 def episode_key(name: str) -> str:
+    season, episode = parse_season_episode(name)
+    if episode <= 0:
+        return ""
+    if season is not None:
+        return f"S{season:02d}E{episode:02d}"
+    return f"E{episode:02d}"
+
+
+_CN_SEASON_NUM = {
+    "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
+    "六": 6, "七": 7, "八": 8, "九": 9, "十": 10,
+}
+
+
+def _season_from_text(text: str):
+    matched = re.search(r"(?i)(?:\bS(\d{1,2})\b(?![ ._-]*E\d)|Season[ ._-]*(\d{1,2})|第\s*(\d{1,2})\s*季)", str(text or ""))
+    if matched:
+        return int(next(group for group in matched.groups() if group))
+    matched = re.search(r"第\s*([一二三四五六七八九十]{1,3})\s*季", str(text or ""))
+    if not matched:
+        return None
+    token = matched.group(1)
+    if token == "十":
+        return 10
+    if token.startswith("十") and len(token) == 2:
+        return 10 + _CN_SEASON_NUM.get(token[1], 0)
+    if token.endswith("十") and len(token) == 2:
+        return _CN_SEASON_NUM.get(token[0], 0) * 10
+    return _CN_SEASON_NUM.get(token)
+
+
+def parse_season_episode(name: str, context: str = ""):
+    """从文件名识别季和集。识别不到季时再看所在目录名。返回 (season|None, episode)。"""
     text = str(name or "")
     matched = re.search(r"[Ss](\d{1,2})[ ._-]*[Ee](\d{1,4})", text)
     if matched:
-        return f"S{int(matched.group(1)):02d}E{int(matched.group(2)):02d}"
+        return int(matched.group(1)), int(matched.group(2))
+    episode = 0
     matched = re.search(r"第\s*(\d{1,4})\s*[集话期]", text)
     if matched:
-        return f"E{int(matched.group(1)):02d}"
-    matched = re.search(r"(?<!\d)[Ee][Pp]?(\d{1,4})(?!\d)", text)
-    if matched:
-        return f"E{int(matched.group(1)):02d}"
-    return ""
+        episode = int(matched.group(1))
+    else:
+        matched = re.search(r"(?<!\d)[Ee][Pp]?(\d{1,4})(?!\d)", text)
+        if matched:
+            episode = int(matched.group(1))
+    if episode <= 0:
+        episode = _bare_episode_number(text)
+    if episode <= 0:
+        return None, 0
+    for source in (text, str(context or "")):
+        season = _season_from_text(source)
+        if season is not None:
+            return season, episode
+    return None, episode
+
+
+_NON_EPISODE_NUMBERS = {360, 480, 540, 576, 720, 1080, 1440, 2160, 4320}
+
+
+def _bare_episode_number(text: str) -> int:
+    """季目录里的 03.mkv、[05] 这类没有 SxxExx 的集号。年份和分辨率不当成集数。"""
+    stem = re.sub(r"\.[^.]+$", "", str(text or ""))
+    bracket_values = []
+    for raw in re.findall(r"[\[【]\s*0*(\d{1,4})\s*[\]】]", stem):
+        value = int(raw)
+        if 0 < value <= 5000 and not (1900 <= value <= 2099) and value not in _NON_EPISODE_NUMBERS:
+            bracket_values.append(value)
+    unique = set(bracket_values)
+    if len(unique) == 1:
+        return next(iter(unique))
+    stripped = re.sub(
+        r"(?i)\b(?:8k|4k|2160p|1080p|720p|480p|360p|hdr(?:10)?\+?|dovi|dolby\s*vision|uhd|fhd|web-?dl|bluray|x264|x265|hevc|10bit)\b",
+        " ",
+        stem,
+    )
+    compact = re.sub(r"[\s._\-\[\]()（）【】]+", "", stripped)
+    matched = re.fullmatch(r"0*(\d{1,4})", compact)
+    if not matched:
+        return 0
+    value = int(matched.group(1))
+    if value <= 0 or value > 5000 or 1900 <= value <= 2099 or value in _NON_EPISODE_NUMBERS:
+        return 0
+    return value
+
+
+def normalize_episode_counts(counts) -> Dict[int, int]:
+    normalized = {}
+    if not isinstance(counts, dict):
+        return normalized
+    for key, value in counts.items():
+        try:
+            season = int(key)
+            total = int(value or 0)
+        except (TypeError, ValueError):
+            continue
+        if total > 0:
+            normalized[season] = total
+    return normalized
+
+
+def file_allowed_by_tmdb(name: str, counts, media_type: str = "", context: str = "") -> bool:
+    """按 TMDB 每季集数丢掉超出的集。没有绑定集数时不限制。"""
+    season, episode = parse_season_episode(name, context)
+    if episode <= 0:
+        return True
+    if str(media_type or "") == "movie":
+        return episode <= 1
+    limits = normalize_episode_counts(counts)
+    if not limits:
+        return True
+    if season is None:
+        regular = {key: value for key, value in limits.items() if key > 0}
+        if len(regular) == 1:
+            season = next(iter(regular))
+        else:
+            return episode <= max(regular.values() or [0])
+    limit = limits.get(int(season), 0)
+    if limit <= 0:
+        return False
+    return episode <= limit
 
 
 def file_identity(name: str) -> str:
@@ -536,15 +645,24 @@ def file_identity(name: str) -> str:
     return "name:" + stem if stem else ""
 
 
-def choose_files_to_receive(candidates: List[dict], existing_names: List[str], qualities) -> List[dict]:
-    """同一集只留一份，已在保存目录里的集跳过，并按勾选的清晰度过滤。"""
+def choose_files_to_receive(
+    candidates: List[dict],
+    existing_names: List[str],
+    qualities,
+    episode_counts=None,
+    media_type: str = "",
+) -> List[dict]:
+    """同一集只留一份。相同分辨率留更大的文件，已有集和超出 TMDB 集数的文件跳过。"""
     existing = {file_identity(name) for name in (existing_names or []) if file_identity(name)}
     best = {}
     for item in candidates or []:
         if not isinstance(item, dict) or item.get("dir"):
             continue
         name = str(item.get("file_name") or "")
+        context = str(item.get("context_name") or "")
         if not name or not matches_selected_qualities(name, qualities):
+            continue
+        if not file_allowed_by_tmdb(name, episode_counts, media_type, context):
             continue
         identity = file_identity(name)
         if not identity or identity in existing:
