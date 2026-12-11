@@ -755,14 +755,14 @@
               </div>
             </div>
             <div class="form-group">
-              <div class="input-group" title="每次转存最多读取多少个分享。夸克和 115 共用">
+              <div class="input-group" title="每次转存最多读取多少个分享。0 表示不限制。夸克和 115 共用">
                 <div class="input-group-prepend">
                   <span class="input-group-text">候选分享数量</span>
                 </div>
-                <input type="number" class="form-control no-spinner" min="1" max="20" step="1" v-model.number="formData.share_candidate_limit">
+                <input type="number" class="form-control no-spinner" min="0" max="20" step="1" v-model.number="formData.share_candidate_limit">
                 <div class="input-group-append"><span class="input-group-text">个</span></div>
               </div>
-              <div class="text-muted" style="font-size: 0.85rem;">默认 5 个，范围 1～20。用来限制一次运行读取多少个分享。</div>
+              <div class="text-muted" style="font-size: 0.85rem;">默认 0，表示不限制。填写 1～20 时，一次运行最多读取这么多个分享。</div>
             </div>
 
             <div class="row title" title="预定义的正则匹配规则，在任务列表中可直接点击使用，查阅Wiki了解详情">
@@ -3310,7 +3310,7 @@
           api_115_rate_limit_seconds: 0.35,
           api_115_list_cache_ttl_seconds: 60,
           api_115_download_url_cache_ttl_seconds: 20,
-          share_candidate_limit: 5,
+          share_candidate_limit: 0,
           push_config: {},
           push_notify_type: 'full',
           media_servers: {},
@@ -9533,7 +9533,7 @@
                 config_data.api_115_download_url_cache_ttl_seconds = 20;
               }
               if (config_data.share_candidate_limit === undefined || config_data.share_candidate_limit === null || config_data.share_candidate_limit === "") {
-                config_data.share_candidate_limit = 5;
+                config_data.share_candidate_limit = 0;
               }
               this.normalizeTaskSettings(config_data.task_settings || (config_data.task_settings = {}));
               if (config_data.task_settings.search_preferred_sharers === undefined) {

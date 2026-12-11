@@ -5639,14 +5639,17 @@ def _115_child_share_url(share_url, fid, name):
 
 
 def _share_candidate_limit():
-    raw_value = (CONFIG_DATA or {}).get("share_candidate_limit", 5)
+    """0 表示不限制。正数最多 20。"""
+    raw_value = (CONFIG_DATA or {}).get("share_candidate_limit", 0)
     if raw_value in (None, ""):
-        raw_value = 5
+        raw_value = 0
     try:
         raw = int(float(raw_value))
     except (TypeError, ValueError):
-        raw = 5
-    return max(1, min(20, raw))
+        raw = 0
+    if raw <= 0:
+        return 0
+    return min(20, raw)
 
 
 _115_SUBDIR_LIMIT = 4
@@ -5783,7 +5786,7 @@ def _pick_share_urls(manual_urls, searched, is_share, key_func):
             continue
         seen.add(key)
         urls.append(url)
-        if len(urls) >= limit:
+        if limit and len(urls) >= limit:
             break
     return urls
 

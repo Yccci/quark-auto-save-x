@@ -2347,18 +2347,22 @@ def _clamp_115_download_url_cache_ttl_seconds(value, fallback=20):
 
 
 def _clamp_share_candidate_limit(value):
+    if value in (None, ""):
+        value = 0
     try:
-        raw = int(float(5 if value in (None, "") else value))
+        raw = int(float(value))
     except (TypeError, ValueError):
-        raw = 5
-    return max(1, min(20, raw))
+        raw = 0
+    if raw <= 0:
+        return 0
+    return min(20, raw)
 
 
 def ensure_share_candidate_limit(data):
-    """每次转存最多读取的分享数，夸克和 115 共用。"""
+    """每次转存最多读取的分享数。0 表示不限制，夸克和 115 共用。"""
     if isinstance(data, dict):
         data["share_candidate_limit"] = _clamp_share_candidate_limit(
-            data.get("share_candidate_limit", 5)
+            data.get("share_candidate_limit", 0)
         )
     return data
 
