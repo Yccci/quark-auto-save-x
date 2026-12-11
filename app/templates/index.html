@@ -1381,9 +1381,7 @@
                       <span v-if="(!formData.button_display || formData.button_display.latest_update_date !== 'disabled') && taskLatestRecords[task.taskname]"
                             class="task-latest-date"
                             :class="{'hover-only': formData.button_display && formData.button_display.latest_update_date === 'hover'}"
-                            title="最近一次命中时间">
-                         · {{ getTaskLatestRecordDisplay(task.taskname) }}
-                      </span>
+                            title="最近一次命中时间">{{ getTaskLatestRecordDisplay(task.taskname) }}</span>
                     </div>
                   </div>
                   <div class="col-auto task-buttons">
@@ -1656,9 +1654,7 @@
                       <template v-else-if="!taskLatestRecords[task.taskname]">
                         暂无数据
                       </template>
-                      <span v-if="taskLatestRecords[task.taskname]" title="最近一次命中时间">
-                        <template v-if="getCalendarTaskByName(task.taskname) && getCalendarTaskByName(task.taskname).matched_show_name && getCalendarTaskByName(task.taskname).season_counts"> · </template>{{ getTaskLatestRecordDisplay(task.taskname) }}
-                      </span>
+                      <span v-if="taskLatestRecords[task.taskname]" class="task-latest-date" title="最近一次命中时间">{{ getTaskLatestRecordDisplay(task.taskname) }}</span>
                     </div>
                   </div>
                 </div>

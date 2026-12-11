@@ -4642,7 +4642,10 @@ table.selectable-records .expand-button:hover {
     display: none;
   }
 
-  .task-latest-date,
+  .task-latest-date {
+    display: inline-block;
+  }
+
   .task-latest-file {
     display: inline;
   }
@@ -4719,7 +4722,10 @@ table.selectable-records .expand-button:hover {
     justify-content: center;
   }
 
-  .task-latest-date:not(.hover-only),
+  .task-latest-date:not(.hover-only) {
+    display: inline-block !important;
+  }
+
   .task-latest-file:not(.hover-only) {
     display: inline !important;
   }
@@ -4744,9 +4750,20 @@ table.selectable-records .expand-button:hover {
 
 /* 任务最近一次命中时间 */
 .task-latest-date {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background-color: var(--button-gray-background-color);
   color: var(--dark-text-color);
   font-size: 0.95rem;
   font-weight: normal;
+  line-height: 1.45;
+  vertical-align: baseline;
+}
+
+.tasklist-hit-line > .task-latest-date:first-child {
+  margin-left: 0;
 }
 
 /* 任务最近转存文件样式 */
@@ -4763,7 +4780,10 @@ table.selectable-records .expand-button:hover {
   transition: all 0.2s ease;
 }
 
-.task .btn:hover .task-latest-date.hover-only,
+.task .btn:hover .task-latest-date.hover-only {
+  display: inline-block;
+}
+
 .task .btn:hover .task-latest-file.hover-only {
   display: inline;
 }
