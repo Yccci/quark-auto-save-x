@@ -47,6 +47,27 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(tight["download_parallel"], 1)
         self.assertEqual(tight["backoff_seconds"], 30)
 
+    def test_transfer_controls_clear_stop_start_and_delete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = JobStore(os.path.join(directory, "jobs.json"))
+            done = new_job("剧", "done.mkv", 1, "fid", "cid", "/剧")
+            queued = new_job("剧", "wait.mkv", 1, "fid", "cid", "/剧", share_fid="share")
+            failed = new_job("剧", "bad.mkv", 1, "", "cid", "/剧", share_fid="share-2")
+            store.upsert(done)
+            store.upsert(queued)
+            store.upsert(failed)
+            store.update(done["id"], status="done", message="完成", progress=100)
+            store.update(failed["id"], status="failed", message="失败", progress=0)
+            self.assertEqual(store.clear_finished(), 1)
+            self.assertIsNone(store.get(done["id"]))
+            self.assertEqual(store.stop_all(), 1)
+            self.assertEqual(store.get(queued["id"])["status"], "cancelled")
+            self.assertEqual(store.start_all(), 2)
+            self.assertEqual(store.get(queued["id"])["status"], "queued")
+            self.assertEqual(store.get(failed["id"])["status"], "queued")
+            self.assertIsNotNone(store.delete_job(failed["id"]))
+            self.assertIsNone(store.get(failed["id"]))
+
     def test_only_limited_files_are_kept(self):
         chosen = [{"file_name": str(index)} for index in range(4)]
         self.assertEqual(len(limit_cross_fill_files(chosen, 0)), 4)

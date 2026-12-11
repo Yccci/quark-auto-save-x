@@ -2536,6 +2536,46 @@ def cross_fill_jobs():
     })
 
 
+@app.route("/api/cross_fill/jobs/actions/clear_done", methods=["POST"])
+def cross_fill_clear_done():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    removed = get_store().clear_finished()
+    return jsonify({"success": True, "removed": removed})
+
+
+@app.route("/api/cross_fill/jobs/actions/stop_all", methods=["POST"])
+def cross_fill_stop_all():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    stopped = get_store().stop_all()
+    return jsonify({"success": True, "stopped": stopped})
+
+
+@app.route("/api/cross_fill/jobs/actions/start_all", methods=["POST"])
+def cross_fill_start_all():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    started = get_store().start_all()
+    return jsonify({"success": True, "started": started})
+
+
+@app.route("/api/cross_fill/jobs/<job_id>/delete", methods=["POST"])
+def cross_fill_delete(job_id):
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    store = get_store()
+    current = store.get(job_id)
+    if not current:
+        return jsonify({"success": False, "message": "任务不存在"})
+    if current.get("status") in ("queued", "downloading", "uploading"):
+        store.request_cancel(job_id)
+    removed = store.delete_job(job_id)
+    if not removed:
+        return jsonify({"success": False, "message": "任务不存在"})
+    return jsonify({"success": True})
+
+
 @app.route("/api/cross_fill/jobs/<job_id>/cancel", methods=["POST"])
 def cross_fill_cancel(job_id):
     if not is_login():
@@ -2599,8 +2639,6 @@ def cross_fill_retry(job_id):
         return jsonify({"success": False, "message": "任务不存在"})
     if job.get("status") in ("queued", "downloading", "uploading"):
         return jsonify({"success": False, "message": "任务还在进行"})
-    if store.paused():
-        return jsonify({"success": False, "message": "115 上传限流，暂停结束后再重试"})
     if not job.get("quark_fid") and not job.get("share_fid"):
         return jsonify({"success": False, "message": "夸克中转文件已经不在，无法重试"})
     store.update(job_id, status="queued", cancel=False, message="已加入传输队列", progress=0)

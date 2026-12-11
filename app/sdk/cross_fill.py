@@ -32,7 +32,7 @@ STATUS_TEXT = {
     "uploading": "上传中",
     "done": "已完成",
     "failed": "失败",
-    "cancelled": "已取消",
+    "cancelled": "已停止",
 }
 
 _store = None
@@ -251,7 +251,7 @@ class JobStore:
                     item["cancel"] = bool(incoming.pop("cancel"))
                 if item.get("cancel") and incoming.get("status") not in ("cancelled", "done", "failed"):
                     incoming["status"] = "cancelled"
-                    incoming["message"] = "已取消"
+                    incoming["message"] = "已停止"
                 item.update(incoming)
                 item["updated_at"] = _now()
                 item["status_text"] = STATUS_TEXT.get(item.get("status"), item.get("status") or "")
@@ -312,13 +312,77 @@ class JobStore:
                 if item.get("id") != job_id:
                     continue
                 item["cancel"] = True
-                if item.get("status") in ("queued", "failed"):
+                if item.get("status") in ("queued", "failed", "done"):
                     item["status"] = "cancelled"
-                    item["message"] = "已取消"
+                    item["message"] = "已停止"
+                    item["progress"] = 0
+                elif item.get("status") in ("downloading", "uploading"):
+                    item["message"] = "正在停止"
                 item["updated_at"] = _now()
                 item["status_text"] = STATUS_TEXT.get(item.get("status"), "")
                 return dict(item)
             return None
+        return self._mutate(editor)
+
+    def delete_job(self, job_id):
+        def editor(data):
+            removed = None
+            kept = []
+            for item in data["jobs"]:
+                if item.get("id") == job_id:
+                    removed = dict(item)
+                    continue
+                kept.append(item)
+            data["jobs"] = kept
+            if str(data.get("active_id") or "") == str(job_id or ""):
+                data["active_id"] = ""
+            return removed
+        return self._mutate(editor)
+
+    def clear_finished(self):
+        def editor(data):
+            before = len(data["jobs"])
+            data["jobs"] = [item for item in data["jobs"] if item.get("status") != "done"]
+            if data.get("active_id") and not any(item.get("id") == data.get("active_id") for item in data["jobs"]):
+                data["active_id"] = ""
+            return before - len(data["jobs"])
+        return self._mutate(editor)
+
+    def stop_all(self):
+        def editor(data):
+            count = 0
+            for item in data["jobs"]:
+                if item.get("status") not in ("queued", "downloading", "uploading"):
+                    continue
+                item["cancel"] = True
+                if item.get("status") == "queued":
+                    item["status"] = "cancelled"
+                    item["message"] = "已停止"
+                    item["progress"] = 0
+                    item["status_text"] = STATUS_TEXT["cancelled"]
+                else:
+                    item["message"] = "正在停止"
+                item["updated_at"] = _now()
+                count += 1
+            return count
+        return self._mutate(editor)
+
+    def start_all(self):
+        def editor(data):
+            count = 0
+            for item in data["jobs"]:
+                if item.get("status") not in ("cancelled", "failed"):
+                    continue
+                if not item.get("quark_fid") and not item.get("share_fid"):
+                    continue
+                item["status"] = "queued"
+                item["cancel"] = False
+                item["message"] = "已加入传输队列"
+                item["progress"] = 0
+                item["updated_at"] = _now()
+                item["status_text"] = STATUS_TEXT["queued"]
+                count += 1
+            return count
         return self._mutate(editor)
 
 
@@ -582,7 +646,9 @@ def execute_job(job, account, cookie_115, settings, store, download=None, upload
     job_id = job.get("id")
 
     def cancelled():
-        current = store.get(job_id) or {}
+        current = store.get(job_id)
+        if not current:
+            return True
         return bool(current.get("cancel"))
 
     def report(status, message, progress):
@@ -595,7 +661,7 @@ def execute_job(job, account, cookie_115, settings, store, download=None, upload
         return store.get(job_id)
 
     if cancelled() or store.paused():
-        message = "已取消" if cancelled() else "115 上传限流，本轮已暂停"
+        message = "已停止" if cancelled() else "115 上传限流，本轮已暂停"
         report("cancelled" if cancelled() else "failed", message, 0)
         return store.get(job_id)
 
@@ -629,7 +695,7 @@ def execute_job(job, account, cookie_115, settings, store, download=None, upload
         else:
             info = download(account, job, local_path, settings, on_download, cancelled)
         if cancelled():
-            report("cancelled", "已取消", 0)
+            report("cancelled", "已停止", 0)
             return store.get(job_id)
         info = info if isinstance(info, dict) else {}
         report("uploading", "正在上传到 115", 0)
@@ -661,7 +727,10 @@ def execute_job(job, account, cookie_115, settings, store, download=None, upload
         report("failed", str(exc) or "115 上传限流，已暂停后续补源", 0)
         raise
     except Exception as exc:
-        report("failed", str(exc) or "跨盘补源失败", 0)
+        if cancelled() or str(exc) == "已取消":
+            report("cancelled", "已停止", 0)
+        else:
+            report("failed", str(exc) or "跨盘补源失败", 0)
         return store.get(job_id)
     finally:
         _remove_file(local_path)
