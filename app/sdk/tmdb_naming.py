@@ -348,6 +348,47 @@ def extract_season_episode(filename: str) -> Tuple[Optional[int], Optional[int]]
     return season or 1, int(episode)
 
 
+_CN_SEASON_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _chinese_season_number(raw: str) -> Optional[int]:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    if text == "十":
+        return 10
+    if "十" in text:
+        left, right = text.split("十", 1)
+        tens = _CN_SEASON_DIGITS.get(left, 1) if left else 1
+        ones = _CN_SEASON_DIGITS.get(right, 0) if right else 0
+        if left and left not in _CN_SEASON_DIGITS:
+            return None
+        if right and right not in _CN_SEASON_DIGITS:
+            return None
+        return tens * 10 + ones
+    if len(text) == 1:
+        return _CN_SEASON_DIGITS.get(text)
+    return None
+
+
+def extract_folder_season(filename: str) -> Optional[int]:
+    text = str(filename or "")
+    if re.search(r"[Ss]\d{1,2}[Ee]\d{1,4}", text):
+        return None
+    matched = re.search(r"第\s*([0-9]{1,2}|[零一二三四五六七八九十两]{1,3})\s*季", text)
+    if matched:
+        return _chinese_season_number(matched.group(1))
+    matched = re.search(r"(?i)\bseason\s*0*(\d{1,2})\b", text)
+    if matched:
+        return int(matched.group(1))
+    matched = re.search(r"(?i)(?:^|[^A-Za-z0-9])s0*(\d{1,2})(?:[^A-Za-z0-9]|$)", text)
+    if matched:
+        return int(matched.group(1))
+    return None
+
+
 def build_tmdb_filename(filename: str, meta: Optional[dict], is_dir: bool = False, include_folders: bool = False) -> Tuple[str, str]:
     if not meta:
         return "", "未匹配到 TMDB 元数据"
@@ -359,6 +400,9 @@ def build_tmdb_filename(filename: str, meta: Optional[dict], is_dir: bool = Fals
     if is_dir:
         if not include_folders:
             return "", ""
+        season = extract_folder_season(filename)
+        if season is not None:
+            return f"Season {season:02d}", ""
         return sanitize_media_name(base), ""
     ext = os.path.splitext(str(filename or ""))[1]
     if meta.get("media_type") == "movie":

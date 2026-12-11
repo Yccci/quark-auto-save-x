@@ -696,6 +696,8 @@ def _list_own_children(cookie: str, parent_cid: str, rate_limit_seconds: float, 
 def _folder_id_of(item: dict) -> str:
     folder_id = str(item.get("cid") or "").strip()
     file_id = str(item.get("fid") or item.get("file_id") or "").strip()
+    if file_id == "0":
+        file_id = ""
     sha1 = str(item.get("sha1") or item.get("sha") or "").strip()
     if folder_id and not file_id and not sha1:
         return folder_id

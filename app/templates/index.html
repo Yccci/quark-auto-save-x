@@ -2767,6 +2767,7 @@
                       <span class="badge badge-info" v-if="fileManager.tmdb_id">{{ fileManager.tmdb_title }}<span v-if="fileManager.tmdb_year"> ({{ fileManager.tmdb_year }})</span></span>
                       <span class="text-muted" v-else>未绑定，按输入的片名或当前文件夹名匹配</span>
                     </div>
+                    <div style="padding-left: 12px;" class="text-muted">普通文件夹改为「片名 (年份)」，季文件夹改为「Season 01」。</div>
                   </div>
                   <div v-else-if="fileManager.use_sequence_naming">
                     <div style="margin-bottom: 1px; padding-left: 12px; display: flex; align-items: center;">

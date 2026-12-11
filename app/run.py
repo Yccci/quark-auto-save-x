@@ -6147,8 +6147,8 @@ def preview_rename():
         if selected_file_ids is not None:
             filtered_files = [file for file in filtered_files if file.get("fid") in selected_file_ids]
         
-        # 如果不包含文件夹，进一步过滤掉文件夹
-        if not include_folders:
+        # 如果不包含文件夹，进一步过滤掉文件夹。TMDB 自动命名始终处理文件夹。
+        if not include_folders and naming_mode != "tmdb":
             filtered_files = [file for file in filtered_files if not file["dir"]]
         
         # 按不同命名模式处理
@@ -6183,7 +6183,7 @@ def preview_rename():
                     })
                     continue
                 new_name, issue = build_tmdb_filename(
-                    file["file_name"], meta, is_dir=bool(file.get("dir")), include_folders=include_folders
+                    file["file_name"], meta, is_dir=bool(file.get("dir")), include_folders=True
                 )
                 if issue or not new_name:
                     preview_results.append({
