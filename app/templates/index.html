@@ -9970,22 +9970,22 @@
             return e.returnValue;
           }
         },
-        async saveConfig() {
+        async saveConfig(options = {}) {
           // WebUI 账号：禁止保存空的用户名或密码
           const webui = this.formData.webui || {};
           const webuiUsername = String(webui.username ?? '').trim();
           const webuiPassword = String(webui.password ?? '').trim();
           if (!webuiUsername && !webuiPassword) {
             this.showToast('用户名和密码不能为空');
-            return;
+            return false;
           }
           if (!webuiUsername) {
             this.showToast('用户名不能为空');
-            return;
+            return false;
           }
           if (!webuiPassword) {
             this.showToast('密码不能为空');
-            return;
+            return false;
           }
 
           // 保存前处理每个任务的命名模式
@@ -10012,27 +10012,24 @@
             }
           }
           
-          axios.post('/update', this.formData)
-            .then(response => {
-              if (response.data.success) {
-                this.configModified = false;
-                this.snapshotTaskShareResourceIds();
-                // 使用Toast通知替代alert
+          try {
+            const response = await axios.post('/update', this.formData);
+            if (response.data.success) {
+              this.configModified = false;
+              this.snapshotTaskShareResourceIds();
+              if (!options.quiet) {
                 this.showToast(response.data.message);
-                // 保存成功后更新用户信息
-                this.fetchUserInfo();
-                
-                // 保存成功后触发热更新
-                this.triggerTasklistHotUpdate();
-              } else {
-                // 错误信息仍然使用alert，确保用户看到
-                alert(response.data.message);
               }
-            })
-            .catch(error => {
-              // 错误处理
-              alert("保存失败: " + (error.response?.data?.message || error.message || "未知错误"));
-            });
+              this.fetchUserInfo();
+              this.triggerTasklistHotUpdate();
+              return true;
+            }
+            alert(response.data.message);
+            return false;
+          } catch (error) {
+            alert("保存失败: " + (error.response?.data?.message || error.message || "未知错误"));
+            return false;
+          }
         },
         addCookie() {
           this.formData.cookie.push("");
@@ -11866,13 +11863,19 @@
           }
         },
         async runScriptNow(task_index = null) {
-          body = {};
           if (task_index != null) {
             const runningTask = this.formData.tasklist[task_index];
             if (this.taskProviderOf(runningTask) === '115' && !String(this.formData.cookie_115 || '').trim()) {
               this.showToast('请先在系统配置里扫码登录 115');
               return;
             }
+          }
+          const saved = await this.saveConfig({ quiet: true });
+          if (!saved) {
+            return;
+          }
+          body = {};
+          if (task_index != null) {
             task = { ...this.formData.tasklist[task_index] };
             delete task.runweek;
             delete task.enddate;
@@ -11880,10 +11883,6 @@
               "tasklist": [task],
               "original_index": task_index + 1  // 添加原始索引，从1开始计数
             };
-          } else if (this.configModified) {
-            if (!confirm('配置已修改但未保存，是否继续运行？')) {
-              return;
-            }
           }
           $('#logModal').modal('toggle');
           this.modalLoading = true;
@@ -18530,6 +18529,10 @@
         },
         async runScriptNowWithCallback(task_index, callback) {
           // 运行任务的包装函数，支持完成回调
+          const saved = await this.saveConfig({ quiet: true });
+          if (!saved) {
+            return;
+          }
           body = {};
           if (task_index != null) {
             task = { ...this.formData.tasklist[task_index] };
@@ -18539,10 +18542,6 @@
               "tasklist": [task],
               "original_index": task_index + 1  // 添加原始索引，从1开始计数
             };
-          } else if (this.configModified) {
-            if (!confirm('配置已修改但未保存，是否继续运行？')) {
-              return;
-            }
           }
           $('#logModal').modal('toggle');
           this.modalLoading = true;
