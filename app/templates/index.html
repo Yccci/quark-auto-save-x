@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>夸克自动转存</title>
   <!-- CSS -->
   <link rel="stylesheet" href="./static/css/bootstrap.min.css">
@@ -568,7 +568,7 @@
                   <h2 style="display: inline-block; font-size: 1.25rem;">跨盘补源</h2>
                 </div>
               </div>
-              <div class="input-group mb-2" title="跨盘补源的临时下载目录。右边是这块磁盘的可用空间，以及目录里临时文件已经占用的空间">
+              <div class="input-group mb-2 cross-fill-path-group" title="跨盘补源的临时下载目录。右边是这块磁盘的可用空间，以及目录里临时文件已经占用的空间">
                 <div class="input-group-prepend">
                   <span class="input-group-text">临时目录</span>
                 </div>
@@ -2172,7 +2172,7 @@
 
           <div v-if="activeTab === 'transfers'">
             <div style="height: 20px;"></div>
-            <div class="d-flex align-items-center flex-wrap mb-2">
+            <div class="d-flex align-items-center flex-wrap mb-2 transfers-toolbar">
               <h2 style="font-size: 1.5rem; margin: 0;">传输任务</h2>
               <div class="transfer-actions ml-auto">
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="clearFinishedCrossFillJobs">清空已完成</button>
@@ -2186,7 +2186,7 @@
             <div v-if="crossFillPaused" class="text-warning mb-2" style="font-size: 0.85rem;">115 上传限流，暂停中。</div>
             <div v-if="!crossFillJobs.length" class="text-muted">还没有传输任务</div>
             <div v-else class="table-responsive">
-              <table class="table table-sm">
+              <table class="table table-sm transfer-table">
                 <thead>
                   <tr>
                     <th>任务</th>
@@ -2199,11 +2199,11 @@
                 </thead>
                 <tbody>
                   <tr v-for="job in crossFillJobs" :key="job.id">
-                    <td>{{ job.taskname }}</td>
-                    <td>{{ job.file_name }}</td>
-                    <td>{{ job.status_text }}</td>
-                    <td>{{ job.progress || 0 }}%</td>
-                    <td>{{ job.message }}</td>
+                    <td data-label="任务">{{ job.taskname }}</td>
+                    <td data-label="文件">{{ job.file_name }}</td>
+                    <td data-label="状态">{{ job.status_text }}</td>
+                    <td data-label="进度">{{ job.progress || 0 }}%</td>
+                    <td data-label="说明">{{ job.message }}</td>
                     <td class="transfer-actions-cell">
                       <div class="transfer-actions">
                         <button type="button" class="btn btn-outline-danger btn-sm" @click="deleteCrossFillJob(job)">删除</button>
