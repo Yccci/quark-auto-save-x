@@ -511,13 +511,18 @@
               </div>
             </div>
             <div class="mb-3">
-              <div class="d-flex flex-wrap align-items-center mb-2" style="gap: 8px;">
-                <select class="form-control" style="max-width: 220px;" v-model="pan115Qr.app">
+              <div class="input-group mb-2 pan115-qr-toolbar">
+                <div class="input-group-prepend">
+                  <span class="input-group-text">扫码客户端</span>
+                </div>
+                <select class="form-control pan115-qr-app" v-model="pan115Qr.app">
                   <option v-for="app in pan115QrAppList()" :key="app.value" :value="app.value">{{ app.label }}{{ app.rec ? '（推荐）' : '' }}</option>
                 </select>
-                <button type="button" class="btn btn-outline-primary" @click="start115QrLogin" :disabled="pan115Qr.loading">{{ pan115Qr.loading ? '获取中…' : '获取二维码' }}</button>
-                <span class="text-muted" style="font-size: 0.85rem;">扫码后自动写入 Cookie。也可在下方手动粘贴。</span>
+                <div class="input-group-append">
+                  <button type="button" class="btn btn-outline-primary pan115-qr-btn" @click="start115QrLogin" :disabled="pan115Qr.loading">{{ pan115Qr.loading ? '获取中…' : '获取二维码' }}</button>
+                </div>
               </div>
+              <div class="text-muted mb-2" style="font-size: 0.85rem;">用不常用设备扫码，自动写入 Cookie，不挤掉现有登录。也可以在下方手动粘贴。</div>
               <div v-if="pan115Qr.visible" class="mb-2">
                 <img class="pan115-qr-image" :src="'/pan115/qrcode/image?uid=' + encodeURIComponent(pan115Qr.uid)" alt="115 扫码二维码">
                 <div class="mt-2" :class="pan115Qr.error ? 'text-danger' : 'text-muted'" style="font-size: 0.85rem;">{{ pan115Qr.status }}</div>
