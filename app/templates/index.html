@@ -13352,6 +13352,18 @@
           });
           document.querySelectorAll('.modal-backdrop').forEach((node) => node.remove());
         },
+        settleModalScroll() {
+          const stillOpen = document.querySelector('.modal.show');
+          if (!stillOpen) {
+            this.restorePageScroll();
+            return;
+          }
+          document.body.classList.add('modal-open');
+          document.body.style.overflow = '';
+          stillOpen.style.overflowY = 'auto';
+          const modalBody = stillOpen.querySelector('.modal-body');
+          if (modalBody) modalBody.style.overflowY = 'auto';
+        },
         showTmdbBindModal() {
           const bindModal = document.getElementById('tmdbBindModal');
           const otherOpen = document.querySelector('.modal.show');
@@ -13392,21 +13404,37 @@
         },
         selectTmdbBind(item) {
           if (!item) return;
+          const requestId = (this._tmdbBindApplyId || 0) + 1;
+          this._tmdbBindApplyId = requestId;
           this.tmdbBind.hint = '正在读取详情…';
           axios.get('/tmdb/detail', { params: { tmdb_id: item.id, media_type: item.media_type, schedule: 0 } }).then(response => {
+            if (this._tmdbBindApplyId !== requestId) return;
+            const modal = document.getElementById('tmdbBindModal');
+            const shown = modal && modal.classList.contains('show');
             if (!response.data || !response.data.success) {
-              this.tmdbBind.hint = (response.data && response.data.message) || '读取详情失败';
+              if (shown) this.tmdbBind.hint = (response.data && response.data.message) || '读取详情失败';
               return;
             }
             const task = this.tmdbBindTarget();
             if (!task) return;
             const binding = response.data.binding || {};
-            this.applyTmdbBinding(task, binding, { deferWeekdays: true });
+            const finish = () => {
+              if (this._tmdbBindApplyId !== requestId) return;
+              this.applyTmdbBinding(task, binding, { deferWeekdays: true });
+              if (typeof this.showToast === 'function') this.showToast('已绑定 ' + (binding.tmdb_title || item.title || ''));
+              this.scheduleBindingAirWeekdays(task, binding);
+              this.$nextTick(() => this.settleModalScroll());
+            };
+            if (!shown) {
+              finish();
+              return;
+            }
+            $('#tmdbBindModal').one('hidden.bs.modal', finish);
             $('#tmdbBindModal').modal('hide');
-            if (typeof this.showToast === 'function') this.showToast('已绑定 ' + (binding.tmdb_title || item.title || ''));
-            this.scheduleBindingAirWeekdays(task, binding);
           }).catch(() => {
-            this.tmdbBind.hint = '读取详情失败';
+            if (this._tmdbBindApplyId !== requestId) return;
+            const modal = document.getElementById('tmdbBindModal');
+            if (modal && modal.classList.contains('show')) this.tmdbBind.hint = '读取详情失败';
           });
         },
         applyTmdbBinding(task, binding, options) {
@@ -13441,9 +13469,10 @@
           const apply = (payload) => {
             if (String(task.tmdb_id) !== String(tmdbId)) return;
             this.applyBindingAirWeekdays(task, payload);
+            this.$nextTick(() => this.settleModalScroll());
           };
           if (Array.isArray(binding.air_weekdays)) {
-            setTimeout(() => apply(binding), 0);
+            apply(binding);
             return;
           }
           if (mediaType !== 'tv') return;
@@ -18705,16 +18734,7 @@
             node.style.zIndex = '';
             if (index > 0) node.remove();
           });
-          const stillOpen = document.querySelector('.modal.show');
-          if (stillOpen) {
-            document.body.classList.add('modal-open');
-            document.body.style.overflow = '';
-            stillOpen.style.overflowY = 'auto';
-            const modalBody = stillOpen.querySelector('.modal-body');
-            if (modalBody) modalBody.style.overflowY = 'auto';
-          } else {
-            this.restorePageScroll();
-          }
+          this.settleModalScroll();
         });
         
         // 添加模态框关闭事件监听
