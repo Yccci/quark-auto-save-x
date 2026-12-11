@@ -2346,6 +2346,23 @@ def _clamp_115_download_url_cache_ttl_seconds(value, fallback=20):
     return max(0, min(600, raw))
 
 
+def _clamp_share_candidate_limit(value):
+    try:
+        raw = int(float(5 if value in (None, "") else value))
+    except (TypeError, ValueError):
+        raw = 5
+    return max(1, min(20, raw))
+
+
+def ensure_share_candidate_limit(data):
+    """每次转存最多读取的分享数，夸克和 115 共用。"""
+    if isinstance(data, dict):
+        data["share_candidate_limit"] = _clamp_share_candidate_limit(
+            data.get("share_candidate_limit", 5)
+        )
+    return data
+
+
 def ensure_115_risk_settings(data):
     """补齐并校正 115 防风控设置，默认值与 115-media-hub 一致。"""
     if not isinstance(data, dict):
@@ -2459,6 +2476,7 @@ def get_data():
     if "cookie_115_app" not in data:
         data["cookie_115_app"] = "wechatmini"
     ensure_115_risk_settings(data)
+    ensure_share_candidate_limit(data)
 
     # 初始化搜索来源默认结构
     if "source" not in data or not isinstance(data.get("source"), dict):
@@ -2825,6 +2843,7 @@ def update():
         config_data['performance'].setdefault('backup_enabled', True)
         config_data['performance'].setdefault('backup_max_count', 4)
     ensure_115_risk_settings(config_data)
+    ensure_share_candidate_limit(config_data)
     Config.write_json(CONFIG_PATH, config_data)
     # 更新session token，确保当前会话在用户名密码更改后仍然有效
     session["token"] = get_login_token()
@@ -4819,10 +4838,7 @@ def add_task():
         return jsonify({"success": False, "code": 1, "message": "未登录"}), 401
     # 必选字段
     request_data = request.json
-    provider = str((request_data or {}).get("provider") or "")
     required_fields = ["taskname", "savepath"]
-    if provider != "115":
-        required_fields.append("shareurl")
     for field in required_fields:
         if field not in request_data or not request_data[field]:
             return (

@@ -3017,124 +3017,198 @@ class Quark:
             return False
 
     def do_save_task(self, task):
-        # 每轮任务重置：更新目录下「转存轮询仅提示一次」（实例级，子任务 copy 不影响）
+        """按任务名搜索多个夸克分享，补保存目录里还没有的集。失效链接只跳过，不标记整个任务失效。"""
         self._transfer_poll_ui_done = False
-        task.pop("_transfer_poll_progress_shown", None)  # 兼容旧版写在 task 上的键
-        # 判断资源失效记录
-        if task.get("shareurl_ban"):
-            add_notify(f"❗《{task['taskname']}》分享资源已失效: {task['shareurl_ban']}\n")
-            return
-            
-        # 标准化保存路径，去掉可能存在的首位斜杠，然后重新添加
-        savepath = task["savepath"].lstrip('/')
-        task["savepath"] = savepath  # 更新任务中的路径，确保后续处理一致
-            
-        # 提取链接参数
-        pwd_id, passcode, pdir_fid, paths = self.extract_url(task["shareurl"])
-        if not pwd_id:
-            task["shareurl_ban"] = f"提取链接参数失败，请检查分享链接是否有效"
-            print(f"提取链接参数失败，请检查分享链接是否有效")
-            return
-        # 获取分享详情
-        is_sharing, stoken, _ = self.get_stoken(pwd_id, passcode)
-        if not is_sharing:
-            # 如果是可恢复错误（网络/临时），不要设置为失效资源
-            try:
-                error_text = str(stoken or "")
-                if self.is_recoverable_error(error_text):
-                    _get_logger().warning(
-                        f"《{task['taskname']}》分享详情获取失败（网络异常，本轮跳过）: {error_text}"
-                    )
-                    return  # 直接返回，不设置 shareurl_ban
-            except Exception:
-                pass
-            # 非可恢复错误，按失效处理
-            task["shareurl_ban"] = stoken
-            add_notify(f"❗《{task['taskname']}》分享详情获取失败: {stoken}\n")
-            return
-        share_detail = self.get_detail(pwd_id, stoken, pdir_fid, _fetch_share=1)
-        # 如果获取详情返回错误，按可恢复性判断
-        if isinstance(share_detail, dict) and share_detail.get("error"):
-            error_text = str(share_detail.get("error") or "")
-            if self.is_recoverable_error(error_text):
-                _get_logger().warning(
-                    f"《{task['taskname']}》获取分享详情失败（网络异常，本轮跳过）: {error_text}"
-                )
-                return  # 直接返回，不设置 shareurl_ban
-            else:
-                task["shareurl_ban"] = self.format_unrecoverable_error(error_text) if hasattr(self, 'format_unrecoverable_error') else error_text
-                add_notify(f"❗《{task['taskname']}》获取分享详情失败: {task['shareurl_ban']}\n")
-                return
-        # 获取保存路径fid
-        savepath = task["savepath"]
-        if not self.savepath_fid.get(savepath):
-            # 检查规范化路径是否已在字典中
-            norm_savepath = re.sub(r"/{2,}", "/", f"/{savepath}")
-            if norm_savepath != savepath and self.savepath_fid.get(norm_savepath):
-                self.savepath_fid[savepath] = self.savepath_fid[norm_savepath]
-            else:
-                savepath_fids = self.get_fids([savepath])
-                if not savepath_fids:
-                    # print(f"保存路径不存在，准备新建：{savepath}")
-                    mkdir_result = self.mkdir(savepath)
-                    if mkdir_result["code"] == 0:
-                        self.savepath_fid[savepath] = mkdir_result["data"]["fid"]
-                        # print(f"保存路径新建成功：{savepath}")
-                    else:
-                        # print(f"保存路径新建失败：{mkdir_result['message']}")
-                        return
-                else:
-                    # 路径已存在，直接设置fid
-                    self.savepath_fid[savepath] = savepath_fids[0]["fid"]
+        task.pop("_transfer_poll_progress_shown", None)
+        try:
+            from app.sdk.pan115_share import choose_files_to_receive, file_allowed_by_tmdb
+        except ImportError:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from app.sdk.pan115_share import choose_files_to_receive, file_allowed_by_tmdb
 
-        # TMDB 自动命名：转存时先按全部文件保存，重命名放到 do_rename_task
-        if task.get("use_tmdb_naming"):
-            task["regex_pattern"] = None
-        # 支持顺序命名模式
-        elif task.get("use_sequence_naming") and task.get("sequence_naming"):
-            # 顺序命名模式下已经在do_save中打印了顺序命名信息，这里不再重复打印
-            # 设置正则模式为空
-            task["regex_pattern"] = None
-            # 构建顺序命名的正则表达式
-            sequence_pattern = task["sequence_naming"]
-            task["regex_pattern"] = build_sequence_regex_pattern(sequence_pattern)
-        # 支持剧集命名模式
-        elif task.get("use_episode_naming") and task.get("episode_naming"):
-            # 剧集命名模式下已经在do_save中打印了剧集命名信息，这里不再重复打印
-            # 构建剧集命名的正则表达式
-            episode_pattern = task["episode_naming"]
-            # 先检查是否包含合法的[]字符
-            if "[]" in episode_pattern:
-                # 对于所有包含[]的模式，使用完整的剧集号识别规则
-                regex_pattern = "SPECIAL_EPISODE_PATTERN"  # 这个标记后续用于特殊处理
-                task["use_complex_episode_extraction"] = True  # 添加一个标记
-                # 保存原始模式，用于生成新文件名
-                task["original_episode_pattern"] = episode_pattern
-            else:
-                # 如果输入模式不包含[]，则使用简单匹配模式，避免正则表达式错误
-                regex_pattern = "^" + re.escape(episode_pattern) + "(\\d+)$"
-
-            task["regex_pattern"] = regex_pattern
-        else:
-            # 正则命名模式
-            pattern, replace = self.magic_regex_func(
-                task.get("pattern", ""), task.get("replace", ""), task["taskname"]
-            )
-            # 注释掉这里的正则表达式打印，因为在do_save函数中已经打印了
-            # 只有在非魔法变量情况下才显示展开后的正则表达式
-            # 对于魔法变量($TV等)，显示原始输入
-            # if pattern and task.get("pattern") and task.get("pattern") not in CONFIG_DATA.get("magic_regex", MAGIC_REGEX):
-            #     print(f"正则匹配: {pattern}")
-            #     print(f"正则替换: {replace}")
-            
-        # 保存文件
-        tree = self.dir_check_and_save(task, pwd_id, stoken, pdir_fid)
-        
-        # 检查是否有新文件转存
-        if tree and tree.size() <= 1:  # 只有根节点意味着没有新文件
+        savepath = str(task.get("savepath") or "").strip().lstrip("/")
+        task["savepath"] = savepath
+        if not savepath:
+            print("保存路径为空，跳过")
             return False
-            
-        return tree
+        manual = ""
+        if task.get("shareurl_ban"):
+            print(f"已保存的分享失效，改为搜索其他分享: {task.get('shareurl_ban')}")
+        else:
+            manual = str(task.get("shareurl") or "").strip()
+        searched = _search_share_urls(task.get("taskname"), "quark")
+        urls = _pick_share_urls([manual] if manual else [], searched, _is_quark_share_url, _quark_share_key)
+        if not urls:
+            message = "没有找到可转存的夸克分享"
+            print(message)
+            add_notify(f"《{task.get('taskname')}》{message}\n")
+            return False
+        print(f"候选分享 {len(urls)} 个")
+        candidates = []
+        manual_key = _quark_share_key(manual) if manual else ""
+        priority = task.get("quality_priority") or task.get("video_qualities")
+        for url in urls:
+            try:
+                files = _collect_quark_share_files(
+                    self,
+                    url,
+                    priority,
+                    startfid=str(task.get("startfid") or "") if manual_key and _quark_share_key(url) == manual_key else "",
+                )
+                candidates.extend(files)
+                print(f"读取分享 {_quark_share_key(url)}：{len(files)} 个文件")
+            except Exception as exc:
+                print(f"读取分享失败 {_quark_share_key(url)}: {exc}")
+        if task.get("filterwords"):
+            candidates = advanced_filter_files(candidates, task.get("filterwords"))
+        episode_counts, media_type = _tmdb_episode_bounds(task)
+        if episode_counts is not None:
+            before = len(candidates)
+            candidates = [
+                item for item in candidates
+                if item.get("dir") or file_allowed_by_tmdb(
+                    item.get("file_name") or "",
+                    episode_counts,
+                    media_type,
+                    item.get("context_name") or "",
+                )
+            ]
+            skipped = before - len(candidates)
+            if skipped:
+                print(f"按 TMDB 集数跳过 {skipped} 个文件")
+        if not candidates:
+            message = "没有读到可转存的文件"
+            print(message)
+            add_notify(f"《{task.get('taskname')}》{message}\n")
+            return False
+        try:
+            to_pdir_fid = self._ensure_quark_save_fid(savepath)
+        except Exception as exc:
+            print(f"保存目录不可用: {exc}")
+            add_notify(f"《{task.get('taskname')}》保存目录不可用: {exc}\n")
+            return False
+        existing = self._quark_existing_names(to_pdir_fid)
+        chosen = choose_files_to_receive(
+            candidates,
+            existing,
+            task.get("video_qualities"),
+            episode_counts,
+            media_type,
+            task.get("quality_priority") or "",
+        )
+        print(f"候选文件 {len(candidates)} 个，保存目录已有 {len(existing)} 个文件，准备补 {len(chosen)} 个")
+        if not chosen:
+            message = "没有需要补的剧集，已有文件已跳过"
+            print(message)
+            add_notify(f"《{task.get('taskname')}》{message}\n")
+            return False
+        saved = self._save_quark_chosen(task, chosen, to_pdir_fid)
+        if not saved:
+            message = "没有转存成功的文件"
+            print(message)
+            add_notify(f"《{task.get('taskname')}》{message}\n")
+            return False
+        print(f"跨集补全完成，新增 {len(saved)} 个文件")
+        return _quark_saved_tree(savepath, saved)
+
+    def _ensure_quark_save_fid(self, savepath):
+        norm = re.sub(r"/{2,}", "/", f"/{str(savepath or '').strip('/')}")
+        plain = norm.lstrip("/")
+        for key in (plain, norm, savepath):
+            if key and self.savepath_fid.get(key):
+                return self.savepath_fid[key]
+        found = self.get_fids([norm]) or self.get_fids([plain])
+        if found:
+            fid = found[0]["fid"]
+        else:
+            created = self.mkdir(norm)
+            if not isinstance(created, dict) or created.get("code") != 0:
+                message = created.get("message") if isinstance(created, dict) else "创建保存目录失败"
+                raise RuntimeError(message or "创建保存目录失败")
+            fid = (created.get("data") or {}).get("fid")
+            if not fid:
+                raise RuntimeError("创建保存目录失败")
+        self.savepath_fid[plain] = fid
+        self.savepath_fid[norm] = fid
+        return fid
+
+    def _quark_existing_names(self, fid):
+        names = []
+        listing = self.ls_dir(fid)
+        if not isinstance(listing, list):
+            return names
+        folders = []
+        for item in listing:
+            if not isinstance(item, dict):
+                continue
+            if item.get("dir"):
+                folders.append(item)
+            elif item.get("file_name"):
+                names.append(item["file_name"])
+        for folder in folders[:8]:
+            children = self.ls_dir(folder.get("fid"))
+            if not isinstance(children, list):
+                continue
+            for child in children:
+                if isinstance(child, dict) and not child.get("dir") and child.get("file_name"):
+                    names.append(child["file_name"])
+        return names
+
+    def _save_quark_chosen(self, task, chosen, to_pdir_fid):
+        groups = {}
+        order = []
+        for item in chosen or []:
+            key = (str(item.get("pwd_id") or ""), str(item.get("stoken") or ""))
+            if not key[0] or not key[1] or not item.get("fid") or not item.get("share_fid_token"):
+                continue
+            if key not in groups:
+                groups[key] = []
+                order.append(key)
+            groups[key].append(item)
+        saved = []
+        missing = 0
+        for item in chosen or []:
+            if item.get("fid") and item.get("pwd_id") and item.get("stoken") and not item.get("share_fid_token"):
+                missing += 1
+        if missing:
+            print(f"有 {missing} 个文件缺少转存参数，已跳过")
+        for key in order:
+            pwd_id, stoken = key
+            items = groups[key]
+            for start in range(0, len(items), 50):
+                chunk = items[start:start + 50]
+                result = self.save_file(
+                    [str(item.get("fid")) for item in chunk],
+                    [str(item.get("share_fid_token")) for item in chunk],
+                    to_pdir_fid,
+                    pwd_id,
+                    stoken,
+                )
+                if not isinstance(result, dict):
+                    print("转存失败")
+                    continue
+                if result.get("code") == 41017:
+                    print(f"有 {len(chunk)} 个文件已在网盘中，跳过")
+                    continue
+                if result.get("code") != 0:
+                    print(f"转存失败: {result.get('message') or result.get('code')}")
+                    continue
+                task_id = (result.get("data") or {}).get("task_id")
+                if not task_id:
+                    print("转存没有返回任务编号")
+                    continue
+                query = self.query_task(task_id, quiet=True)
+                if not isinstance(query, dict) or query.get("code") != 0:
+                    message = query.get("message") if isinstance(query, dict) else ""
+                    print(f"转存任务失败: {message}")
+                    continue
+                saved.extend(chunk)
+                for item in chunk:
+                    try:
+                        self.create_transfer_record(task, item, item.get("file_name") or "")
+                    except Exception:
+                        pass
+        return saved
 
     def dir_check_and_save(self, task, pwd_id, stoken, pdir_fid="", subdir_path="", parent_dir_info=None):
         tree = Tree()
@@ -5525,7 +5599,17 @@ def _115_child_share_url(share_url, fid, name):
     return f"{base}#/list/share/{folder}"
 
 
-_115_SHARE_FETCH_LIMIT = 5
+def _share_candidate_limit():
+    raw_value = (CONFIG_DATA or {}).get("share_candidate_limit", 5)
+    if raw_value in (None, ""):
+        raw_value = 5
+    try:
+        raw = int(float(raw_value))
+    except (TypeError, ValueError):
+        raw = 5
+    return max(1, min(20, raw))
+
+
 _115_SUBDIR_LIMIT = 4
 _SEASON_DIR_RE = re.compile(
     r"(?i)(?:^|[^a-z0-9])(?:s\d{1,2}|season[ ._-]*\d{1,2}|第\s*\d{1,2}\s*季)(?:[^a-z0-9]|$)"
@@ -5638,10 +5722,38 @@ def _115_search_keyword(taskname):
     return name
 
 
-def _search_115_share_urls(taskname):
+def _is_quark_share_url(url):
+    text = str(url or "").lower()
+    return "pan.quark.cn" in text or "pan.qoark.cn" in text
+
+
+def _quark_share_key(url):
+    match = re.search(r"/s/([^?#/\s]+)", str(url or ""), flags=re.IGNORECASE)
+    return match.group(1).lower() if match else ""
+
+
+def _pick_share_urls(manual_urls, searched, is_share, key_func):
+    urls = []
+    seen = set()
+    limit = _share_candidate_limit()
+    for url in list(manual_urls or []) + list(searched or []):
+        if not url or not is_share(url):
+            continue
+        key = key_func(url)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        urls.append(url)
+        if len(urls) >= limit:
+            break
+    return urls
+
+
+def _search_share_urls(taskname, provider="115"):
     keyword = _115_search_keyword(taskname)
     if len(keyword) < 2:
         return []
+    provider = "115" if str(provider or "").strip() == "115" else "quark"
     urls = []
     sources = (CONFIG_DATA or {}).get("source") or {}
     cs_data = sources.get("cloudsaver") or {}
@@ -5658,7 +5770,7 @@ def _search_115_share_urls(taskname):
             if search.get("success"):
                 if search.get("new_token"):
                     cs_data["token"] = search.get("new_token")
-                results = client.clean_search_results(search.get("data"), "115")
+                results = client.clean_search_results(search.get("data"), provider)
                 if isinstance(results, list):
                     urls.extend(item.get("shareurl") for item in results if item.get("shareurl"))
             else:
@@ -5669,7 +5781,7 @@ def _search_115_share_urls(taskname):
     if ps_data.get("server"):
         try:
             from app.sdk.pansou import PanSou
-            result = PanSou(ps_data.get("server")).search(keyword, "115")
+            result = PanSou(ps_data.get("server")).search(keyword, provider)
             if result.get("success") and isinstance(result.get("data"), list):
                 urls.extend(item.get("shareurl") for item in result.get("data") if item.get("shareurl"))
             elif not result.get("success"):
@@ -5751,6 +5863,90 @@ def _collect_115_share_files(share_url, cookie, rate, cache_ttl, qualities, star
     return files
 
 
+def _quark_take_files(entries, pwd_id, stoken, share_url, context_name=""):
+    files = []
+    for item in entries or []:
+        if not isinstance(item, dict) or item.get("dir"):
+            continue
+        files.append({
+            "fid": item.get("fid"),
+            "file_name": item.get("file_name"),
+            "dir": False,
+            "size": item.get("size") or 0,
+            "share_fid_token": item.get("share_fid_token") or "",
+            "pwd_id": pwd_id,
+            "stoken": stoken,
+            "share_url": share_url,
+            "context_name": context_name,
+        })
+    return files
+
+
+def _quark_list_dir(account, pwd_id, stoken, pdir_fid):
+    detail = account.get_detail(pwd_id, stoken, pdir_fid or "0")
+    if not isinstance(detail, dict) or detail.get("error"):
+        message = detail.get("error") if isinstance(detail, dict) else "读取分享失败"
+        raise RuntimeError(message or "读取分享失败")
+    return list(detail.get("list") or [])
+
+
+def _collect_quark_share_files(account, share_url, quality_priority, startfid=""):
+    pwd_id, passcode, pdir_fid, _paths = account.extract_url(share_url)
+    if not pwd_id:
+        raise RuntimeError("提取链接参数失败，请检查分享链接是否有效")
+    is_sharing, stoken, _share = account.get_stoken(pwd_id, passcode)
+    if not is_sharing:
+        raise RuntimeError(str(stoken or "分享失效"))
+    pdir = pdir_fid or "0"
+    entries = _quark_list_dir(account, pwd_id, stoken, pdir)
+    if str(pdir) in ("0", "") and len(entries) == 1 and entries[0].get("dir"):
+        folder = entries[0]
+        entries = _quark_list_dir(account, pwd_id, stoken, folder.get("fid"))
+    if startfid:
+        start_index = next(
+            (i for i, item in enumerate(entries) if str(item.get("fid") or "") == str(startfid)),
+            None,
+        )
+        if start_index is not None:
+            entries = entries[start_index:]
+    files = _quark_take_files(entries, pwd_id, stoken, share_url)
+    folders = [item for item in entries if isinstance(item, dict) and item.get("dir")]
+    folders.sort(key=lambda item: (_115_dir_rank(item.get("file_name"), quality_priority), str(item.get("file_name") or "")))
+    nested_budget = _115_SUBDIR_LIMIT
+    for folder in folders[:_115_SUBDIR_LIMIT]:
+        child_entries = _quark_list_dir(account, pwd_id, stoken, folder.get("fid"))
+        files.extend(_quark_take_files(child_entries, pwd_id, stoken, share_url, folder.get("file_name")))
+        season_folders = [
+            item for item in child_entries
+            if isinstance(item, dict) and item.get("dir") and _SEASON_DIR_RE.search(str(item.get("file_name") or ""))
+        ]
+        for season in season_folders:
+            if nested_budget <= 0:
+                break
+            nested_budget -= 1
+            season_entries = _quark_list_dir(account, pwd_id, stoken, season.get("fid"))
+            files.extend(_quark_take_files(season_entries, pwd_id, stoken, share_url, season.get("file_name")))
+    return files
+
+
+def _quark_saved_tree(savepath, saved):
+    tree = Tree()
+    root = re.sub(r"/{2,}", "/", f"/{str(savepath or '').strip('/')}")
+    tree.create_node(root, "root", data={"is_dir": True})
+    for index, item in enumerate(saved or []):
+        name = item.get("file_name") or f"file-{index}"
+        node_id = str(item.get("fid") or f"saved-{index}")
+        if tree.contains(node_id):
+            node_id = f"{node_id}-{index}"
+        tree.create_node(
+            name,
+            node_id,
+            parent="root",
+            data={"fid": item.get("fid") or "", "is_dir": False, "path": f"{root}/{name}"},
+        )
+    return tree
+
+
 def _quality_text(task):
     try:
         from app.sdk.pan115_share import normalize_quality_priority
@@ -5814,19 +6010,8 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
         else:
             manual = str(task.get("shareurl") or "").strip()
         try:
-            searched = _search_115_share_urls(task.get("taskname"))
-            urls = []
-            seen = set()
-            for url in ([manual] if manual else []) + list(searched or []):
-                if not is_115_share_url(url):
-                    continue
-                key = _115_share_key(url)
-                if not key or key in seen:
-                    continue
-                seen.add(key)
-                urls.append(url)
-                if len(urls) >= _115_SHARE_FETCH_LIMIT:
-                    break
+            searched = _search_share_urls(task.get("taskname"), "115")
+            urls = _pick_share_urls([manual] if manual else [], searched, is_115_share_url, _115_share_key)
             if not urls:
                 message = "没有找到可转存的 115 分享"
                 print(message)
@@ -6005,8 +6190,10 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
         print()
         print(f"#{str(display_index).zfill(2)}------------------")
         print(f"任务名称: {task['taskname']}")
-        print(f"分享链接: {task['shareurl']}")
+        print(f"分享链接: {task.get('shareurl') or '（按任务名称搜索）'}")
         print(f"保存路径: {task['savepath']}")
+        print(f"清晰度: {_quality_text(task)}")
+        print("网盘: 夸克")
         # 根据命名模式显示不同信息
         if task.get("use_tmdb_naming"):
             print("命名规则: TMDB自动命名")
