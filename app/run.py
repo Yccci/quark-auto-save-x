@@ -4262,23 +4262,35 @@ def get_share_detail():
     account = Quark("", 0)
     # 设置account的必要属性
     account.episode_patterns = request.json.get("regex", {}).get("episode_patterns", []) if request.method == "POST" else []
-    
-    pwd_id, passcode, pdir_fid, paths = account.extract_url(shareurl)
-    share_author = None
-    if not stoken:
-        is_sharing, stoken, share_author = account.get_stoken(pwd_id, passcode)
-        if not is_sharing:
-            return jsonify({"success": False, "data": {"error": stoken}})
-    share_detail = account.get_detail(pwd_id, stoken, pdir_fid, _fetch_share=1)
-    # 统一错误返回，避免前端崩溃
-    if isinstance(share_detail, dict) and share_detail.get("error"):
-        return jsonify({"success": False, "data": {"error": share_detail.get("error")}})
 
-    share_detail["paths"] = paths
-    share_detail["stoken"] = stoken
-    if share_author:
-        share_detail["author"] = share_author
-        share_detail["author_name"] = _extract_share_author_name(share_author)
+    from sdk.pan115_share import fetch_115_share_detail, is_115_share_url
+    if is_115_share_url(shareurl):
+        try:
+            share_detail = fetch_115_share_detail(
+                shareurl,
+                str(config_data.get("cookie_115") or ""),
+                rate_limit_seconds=_clamp_115_rate_limit_seconds(config_data.get("api_115_rate_limit_seconds", 0.35)),
+                cache_ttl_seconds=_clamp_115_list_cache_ttl_seconds(config_data.get("api_115_list_cache_ttl_seconds", 60)),
+            )
+        except Exception as exc:
+            return jsonify({"success": False, "data": {"error": str(exc)}})
+    else:
+        pwd_id, passcode, pdir_fid, paths = account.extract_url(shareurl)
+        share_author = None
+        if not stoken:
+            is_sharing, stoken, share_author = account.get_stoken(pwd_id, passcode)
+            if not is_sharing:
+                return jsonify({"success": False, "data": {"error": stoken}})
+        share_detail = account.get_detail(pwd_id, stoken, pdir_fid, _fetch_share=1)
+        # 统一错误返回，避免前端崩溃
+        if isinstance(share_detail, dict) and share_detail.get("error"):
+            return jsonify({"success": False, "data": {"error": share_detail.get("error")}})
+
+        share_detail["paths"] = paths
+        share_detail["stoken"] = stoken
+        if share_author:
+            share_detail["author"] = share_author
+            share_detail["author_name"] = _extract_share_author_name(share_author)
 
     # 处理文件夹的include_items字段，确保空文件夹显示为0项而不是undefined
     if "list" in share_detail and isinstance(share_detail["list"], list):

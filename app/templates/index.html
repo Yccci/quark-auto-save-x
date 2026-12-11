@@ -12671,15 +12671,48 @@
           });
         },
         cloudOperationReady(task) {
-          if (task && task.provider === '115') {
-            this.showToast('115 的分享转存和目录浏览还没接入，当前会区分任务、搜索和 TMDB 绑定');
+          if (task && this.taskProviderOf(task) === '115') {
+            this.showToast('115 的网盘目录浏览还没接入');
             return false;
           }
           return true;
         },
+        sharePreviewReady(task) {
+          if (task && this.taskProviderOf(task) === '115' && !String(this.formData.cookie_115 || '').trim()) {
+            this.showToast('请先在系统配置里扫码登录 115');
+            return false;
+          }
+          return true;
+        },
+        is115ShareUrl(url) {
+          const text = String(url || '').toLowerCase();
+          return text.includes('115.com') || text.includes('115cdn.com') || text.includes('anxia.com');
+        },
+        get115Shareurl(shareurl, path = {}) {
+          const raw = String(shareurl || '');
+          const hashAt = raw.indexOf('#');
+          const beforeHash = hashAt >= 0 ? raw.slice(0, hashAt) : raw;
+          const baseMatch = beforeHash.match(/^(https?:\/\/[^?#]+\/s\/[A-Za-z0-9]+)(\?[^#]*)?/i);
+          const base = baseMatch ? baseMatch[1] + (baseMatch[2] || '') : beforeHash;
+          const hash = hashAt >= 0 ? raw.slice(hashAt) : '';
+          const marker = '#/list/share/';
+          const markerAt = hash.indexOf(marker);
+          const segments = markerAt >= 0 ? hash.slice(markerAt + marker.length).split('/').filter(Boolean) : [];
+          const fid = path && path.fid;
+          if (fid === undefined || fid === null || fid === '') return raw;
+          if (String(fid) === '0') return base;
+          const encodedFid = encodeURIComponent(String(fid));
+          const existing = segments.findIndex(part => part.split('-')[0] === encodedFid || decodeURIComponent(part.split('-')[0]) === String(fid));
+          if (existing >= 0) {
+            return base + marker + segments.slice(0, existing + 1).join('/');
+          }
+          const name = encodeURIComponent(path.name || '');
+          const next = segments.concat(`${encodedFid}-${name}`);
+          return base + marker + next.join('/');
+        },
         showShareSelect(index, shareurl = null) {
           const task = index === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[index];
-          if (!this.cloudOperationReady(task)) return;
+          if (!this.sharePreviewReady(task)) return;
           this.fileSelect.selectShare = true;
           this.fileSelect.fileList = [];
           this.fileSelect.paths = [];
@@ -13016,6 +13049,9 @@
           $('#fileSelectModal').modal('hide')
         },
         getShareurl(shareurl, path = {}) {
+          if (this.is115ShareUrl(shareurl)) {
+            return this.get115Shareurl(shareurl, path);
+          }
           if (path == {} || path.fid == 0) {
             shareurl = shareurl.match(`.*s/[a-z0-9]+`)[0]
           } else if (shareurl.includes(path.fid)) {
