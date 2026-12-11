@@ -14,8 +14,10 @@ from app.sdk.cross_fill import (
     format_speed,
     limit_cross_fill_files,
     materialize_share_file,
+    match_transfer_task,
     new_job,
     run_batch,
+    run_transfer_plugins,
     run_queued_job,
     space_report,
     task_wants_cross_fill,
@@ -59,6 +61,43 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(cross_fill_settings({"cross_fill_download_files": 0})["download_files"], 1)
         self.assertEqual(cross_fill_settings({"cross_fill_download_files": 9})["download_files"], 5)
         self.assertEqual(tight["backoff_seconds"], 30)
+
+    def test_finished_transfer_runs_active_plugins(self):
+        class Plugin:
+            def __init__(self, active=True, fail=False):
+                self.is_active = active
+                self.fail = fail
+                self.calls = []
+
+            def run(self, task, **kwargs):
+                self.calls.append((task.get("taskname"), kwargs.get("account"), kwargs.get("rename_logs")))
+                if self.fail:
+                    raise RuntimeError("插件失败")
+                task.setdefault("addition", {}).setdefault("emby", {})["media_id"] = "42"
+                return task
+
+        tasks = [
+            {"taskname": "别的", "savepath": "/别的", "addition": {}},
+            {"taskname": "剧", "savepath": "/剧", "addition": {"emby": {"try_match": False}}},
+        ]
+        job = new_job("剧", "a.mkv", 5, "fid", "cid", "/剧")
+        active = Plugin()
+        quiet = Plugin(active=False)
+        broken = Plugin(fail=True)
+        updated = run_transfer_plugins(
+            job,
+            tasks,
+            {"emby": active, "quiet": quiet, "broken": broken},
+            account="quark",
+            defaults={"emby": {"try_match": True, "media_id": ""}},
+        )
+        self.assertEqual(active.calls, [("剧", "quark", [])])
+        self.assertEqual(quiet.calls, [])
+        self.assertEqual(broken.calls, [("剧", "quark", [])])
+        self.assertEqual(updated["addition"]["emby"]["media_id"], "42")
+        self.assertFalse(updated["addition"]["emby"]["try_match"])
+        self.assertIsNone(run_transfer_plugins(new_job("没有", "a.mkv", 1, "fid", "cid", "/x"), tasks, {"emby": active}))
+        self.assertEqual(match_transfer_task(job, tasks)["savepath"], "/剧")
 
     def test_transfer_controls_clear_stop_start_and_delete(self):
         with tempfile.TemporaryDirectory() as directory:

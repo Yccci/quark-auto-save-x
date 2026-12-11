@@ -2636,7 +2636,59 @@ def _run_one_cross_fill(job):
     finished = execute_job(job, account, cookie_115, cross_fill_settings(cfg), store)
     if (finished or {}).get("status") == "done":
         delete_empty_transit_folder(account, (finished or {}).get("taskname"))
+        _trigger_transfer_plugins(finished or job, account)
     logging.info(f"跨盘补源后台结束: {file_name} {(finished or {}).get('message') or ''}")
+
+
+_transfer_plugin_cache = {"key": None, "plugins": None, "defaults": None}
+
+
+def _load_transfer_plugins(cfg):
+    raw = cfg.get("plugins") if isinstance(cfg, dict) else {}
+    if not isinstance(raw, dict):
+        raw = {}
+    key = json.dumps(raw, sort_keys=True, ensure_ascii=False)
+    if _transfer_plugin_cache["key"] == key and _transfer_plugin_cache["plugins"] is not None:
+        return _transfer_plugin_cache["plugins"], _transfer_plugin_cache["defaults"]
+    plugins, _, defaults = Config.load_plugins(raw)
+    _transfer_plugin_cache["key"] = key
+    _transfer_plugin_cache["plugins"] = plugins
+    _transfer_plugin_cache["defaults"] = defaults
+    return plugins, defaults
+
+
+def _trigger_transfer_plugins(job, account):
+    """传输任务完成后，按所属订阅任务的插件配置触发一次。"""
+    from sdk.cross_fill import match_transfer_task, run_transfer_plugins
+    cfg = Config.read_json(CONFIG_PATH)
+    if not isinstance(cfg, dict):
+        return
+    try:
+        plugins, defaults = _load_transfer_plugins(cfg)
+    except Exception as exc:
+        logging.warning(f"传输完成时载入插件失败: {exc}")
+        return
+    updated = run_transfer_plugins(job, cfg.get("tasklist") or [], plugins, account, defaults)
+    taskname = (job or {}).get("taskname") or ""
+    file_name = (job or {}).get("file_name") or ""
+    if not updated:
+        logging.info(f"传输完成，未找到任务《{taskname}》，跳过插件")
+        return
+    active = [name for name, plugin in (plugins or {}).items() if getattr(plugin, "is_active", False)]
+    if not active:
+        logging.info(f"传输完成，没有启用的插件: {taskname}")
+        return
+    logging.info(f"传输完成，已触发插件: {taskname} {file_name}")
+    addition = updated.get("addition")
+    if not isinstance(addition, dict):
+        return
+    fresh = Config.read_json(CONFIG_PATH)
+    if not isinstance(fresh, dict):
+        return
+    matched = match_transfer_task(job, fresh.get("tasklist") or [])
+    if matched and matched.get("addition") != addition:
+        matched["addition"] = addition
+        Config.write_json(CONFIG_PATH, fresh)
 
 
 def start_cross_fill_worker():

@@ -1,8 +1,10 @@
 """115 任务的跨盘补源：从夸克下载缺集，再上传到 115。同一时间只处理一个文件。"""
 
+import copy
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -463,6 +465,58 @@ def new_job(taskname, file_name, size, quark_fid, target_cid, savepath, **extra)
         if value:
             job[key] = value
     return job
+
+
+def match_transfer_task(job, tasks):
+    """用任务名和保存路径找到这条传输对应的订阅任务。"""
+    taskname = str((job or {}).get("taskname") or "").strip()
+    if not taskname or not isinstance(tasks, list):
+        return None
+    named = [
+        item for item in tasks
+        if isinstance(item, dict) and str(item.get("taskname") or "").strip() == taskname
+    ]
+    savepath = str((job or {}).get("savepath") or "").strip()
+    if savepath:
+        for item in named:
+            if str(item.get("savepath") or "").strip() == savepath:
+                return item
+    return named[0] if named else None
+
+
+def _merge_plugin_defaults(task, defaults):
+    addition = dict(task.get("addition") or {})
+    for name, default in (defaults or {}).items():
+        if not isinstance(default, dict):
+            continue
+        current = addition.get(name)
+        if not isinstance(current, dict):
+            addition[name] = dict(default)
+            continue
+        merged = dict(default)
+        merged.update(current)
+        addition[name] = merged
+    task["addition"] = addition
+    return task
+
+
+def run_transfer_plugins(job, tasks, plugins, account=None, defaults=None):
+    """传输完成后调用该任务已启用的插件。某个插件失败不影响后面的。"""
+    found = match_transfer_task(job, tasks)
+    if not found:
+        return None
+    task = _merge_plugin_defaults(copy.deepcopy(found), defaults)
+    for name, plugin in (plugins or {}).items():
+        if not getattr(plugin, "is_active", False):
+            continue
+        try:
+            updated = plugin.run(task, account=account, tree=None, rename_logs=[])
+        except Exception as exc:
+            logging.warning("传输完成触发插件 %s 失败: %s", name, exc)
+            continue
+        if isinstance(updated, dict):
+            task = updated
+    return task
 
 
 def _merge_cookie(base, extra):
