@@ -25,6 +25,10 @@ from app.sdk.pan115_upload import UploadRateLimited
 
 
 class CrossFillTests(unittest.TestCase):
+    def setUp(self):
+        from app.sdk import cross_fill
+        cross_fill._upload_done_at = 0.0
+
     def test_task_switch_defaults_off(self):
         self.assertFalse(task_wants_cross_fill({"provider": "115"}))
         self.assertFalse(task_wants_cross_fill({"provider": "115", "cross_fill": False}))
@@ -37,6 +41,7 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(settings["max_files"], 0)
         self.assertEqual(cross_fill_settings({"cross_fill_max_files": 1})["max_files"], 0)
         self.assertEqual(settings["download_parallel"], 4)
+        self.assertEqual(settings["download_files"], 1)
         self.assertEqual(settings["file_interval_seconds"], 15)
         tight = cross_fill_settings({
             "cross_fill_max_files": 99,
@@ -48,6 +53,8 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(tight["file_interval_seconds"], 5)
         self.assertEqual(tight["download_parallel"], 1)
         self.assertEqual(cross_fill_settings({"cross_fill_download_parallel": 99})["download_parallel"], 8)
+        self.assertEqual(cross_fill_settings({"cross_fill_download_files": 0})["download_files"], 1)
+        self.assertEqual(cross_fill_settings({"cross_fill_download_files": 9})["download_files"], 5)
         self.assertEqual(tight["backoff_seconds"], 30)
 
     def test_transfer_controls_clear_stop_start_and_delete(self):
@@ -196,6 +203,14 @@ class CrossFillTests(unittest.TestCase):
             def run_one(job):
                 seen.append(job["file_name"])
                 store.update(job["id"], status="done", message="完成", progress=100)
+
+            self.assertIsNotNone(store.claim_next_queued(2))
+            second_claim = store.claim_next_queued(2)
+            self.assertIsNotNone(second_claim)
+            self.assertIsNone(store.claim_next_queued(2))
+            store.update(second_claim["id"], status="queued", message="放回队列", progress=0)
+            store.release_active(first["id"])
+            store.update(first["id"], status="queued", message="放回队列", progress=0)
 
             done = run_queued_job(store, run_one)
             self.assertEqual(done["status"], "done")

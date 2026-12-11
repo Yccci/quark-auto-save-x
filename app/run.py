@@ -2601,6 +2601,13 @@ def _cross_fill_interval_seconds():
     return cross_fill_settings(cfg)["file_interval_seconds"]
 
 
+def _cross_fill_download_files():
+    cfg = Config.read_json(CONFIG_PATH)
+    ensure_cross_fill_settings(cfg)
+    from sdk.cross_fill import cross_fill_settings
+    return cross_fill_settings(cfg)["download_files"]
+
+
 def _run_one_cross_fill(job):
     from sdk.cross_fill import cross_fill_settings, delete_empty_transit_folder, execute_job, materialize_share_file
     cfg = Config.read_json(CONFIG_PATH)
@@ -2634,7 +2641,7 @@ def _run_one_cross_fill(job):
 
 def start_cross_fill_worker():
     from sdk.cross_fill import start_background_worker
-    start_background_worker(_run_one_cross_fill, _cross_fill_interval_seconds)
+    start_background_worker(_run_one_cross_fill, _cross_fill_interval_seconds, file_parallel=_cross_fill_download_files)
 
 
 @app.route("/api/cross_fill/jobs/<job_id>/retry", methods=["POST"])

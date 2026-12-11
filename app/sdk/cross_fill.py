@@ -19,6 +19,7 @@ DEFAULT_TMP_PATH = "/app/Tmp"
 DEFAULT_INTERVAL_SECONDS = 15
 DEFAULT_MAX_FILES = 0
 DEFAULT_DOWNLOAD_PARALLEL = 4
+DEFAULT_DOWNLOAD_FILES = 1
 DEFAULT_BACKOFF_SECONDS = 300
 SEGMENT_BYTES = 128 * 1024 * 1024
 QUARK_CLIENT_UA = (
@@ -37,6 +38,8 @@ STATUS_TEXT = {
 
 _store = None
 _store_guard = threading.Lock()
+_upload_lock = threading.Lock()
+_upload_done_at = 0.0
 
 
 def _clamp_int(value, fallback, low, high):
@@ -55,6 +58,7 @@ def cross_fill_settings(config):
         "file_interval_seconds": _clamp_int(data.get("cross_fill_file_interval_seconds"), DEFAULT_INTERVAL_SECONDS, 5, 600),
         "max_files": _cross_fill_max_files(data.get("cross_fill_max_files")),
         "download_parallel": _clamp_int(data.get("cross_fill_download_parallel"), DEFAULT_DOWNLOAD_PARALLEL, 1, 8),
+        "download_files": _clamp_int(data.get("cross_fill_download_files"), DEFAULT_DOWNLOAD_FILES, 1, 5),
         "backoff_seconds": _clamp_int(data.get("cross_fill_backoff_seconds"), DEFAULT_BACKOFF_SECONDS, 30, 3600),
     }
 
@@ -67,6 +71,7 @@ def ensure_cross_fill_settings(data):
     data["cross_fill_file_interval_seconds"] = settings["file_interval_seconds"]
     data["cross_fill_max_files"] = settings["max_files"]
     data["cross_fill_download_parallel"] = settings["download_parallel"]
+    data["cross_fill_download_files"] = settings["download_files"]
     data["cross_fill_backoff_seconds"] = settings["backoff_seconds"]
     return data
 
@@ -259,17 +264,16 @@ class JobStore:
             return None
         return self._mutate(editor)
 
-    def claim_next_queued(self):
-        """取最早一个排队任务并标成进行中。已经有任务在传时返回空。"""
+    def claim_next_queued(self, max_downloading=1):
+        """取最早一个排队任务并标成下载中。正在下载的文件数达到上限时返回空。"""
+        limit = max(1, int(max_downloading or 1))
+
         def editor(data):
             if time.time() < float(data.get("pause_until") or 0):
                 return None
-            active_id = str(data.get("active_id") or "")
-            if active_id:
-                active = next((item for item in data["jobs"] if item.get("id") == active_id), None)
-                if active and active.get("status") in ("queued", "downloading", "uploading"):
-                    return None
-                data["active_id"] = ""
+            downloading = sum(1 for item in data["jobs"] if item.get("status") == "downloading")
+            if downloading >= limit:
+                return None
             for item in data["jobs"]:
                 if item.get("status") != "queued" or item.get("cancel"):
                     continue
@@ -731,6 +735,23 @@ def delete_empty_transit_folder(account, taskname):
     return False
 
 
+def _begin_upload(interval_seconds):
+    """同一时间只上传一个文件到 115，并守住文件间隔。"""
+    global _upload_done_at
+    _upload_lock.acquire()
+    gap = float(interval_seconds or 0)
+    if _upload_done_at and gap > 0:
+        wait = gap - (time.time() - _upload_done_at)
+        if wait > 0:
+            time.sleep(wait)
+
+
+def _end_upload():
+    global _upload_done_at
+    _upload_done_at = time.time()
+    _upload_lock.release()
+
+
 def execute_job(job, account, cookie_115, settings, store, download=None, upload=None, remove_source=None):
     """下载到临时目录并上传到 115。无论成功、失败还是取消，结束时都删除临时文件。"""
     settings = settings or cross_fill_settings({})
@@ -769,7 +790,11 @@ def execute_job(job, account, cookie_115, settings, store, download=None, upload
         free = shutil.disk_usage(settings["tmp_path"]).free
     except OSError:
         free = None
-    if size and free is not None and free < size + 64 * 1024 * 1024:
+    needed = 0
+    for item in store.list_jobs():
+        if item.get("status") == "downloading":
+            needed += int(item.get("size") or 0)
+    if needed and free is not None and free < needed + 64 * 1024 * 1024:
         report("failed", "临时目录空间不足", 0)
         return store.get(job_id)
 
@@ -798,28 +823,37 @@ def execute_job(job, account, cookie_115, settings, store, download=None, upload
             report("cancelled", "已停止", 0)
             return store.get(job_id)
         info = info if isinstance(info, dict) else {}
-        report("uploading", "正在上传到 115", 0)
-        speed.reset()
+        report("uploading", "等待上传到 115", 0)
+        _begin_upload(settings.get("file_interval_seconds"))
+        try:
+            if cancelled() or store.paused():
+                message = "已停止" if cancelled() else "115 上传限流，本轮已暂停"
+                report("cancelled" if cancelled() else "failed", message, 0)
+                return store.get(job_id)
+            report("uploading", "正在上传到 115", 0)
+            speed.reset()
 
-        def on_upload(done, total):
-            if total:
-                report("uploading", "正在上传到 115", min(99, int(done * 100 / total)), speed.note(done))
+            def on_upload(done, total):
+                if total:
+                    report("uploading", "正在上传到 115", min(99, int(done * 100 / total)), speed.note(done))
 
-        if upload is None:
-            result = upload_file(
-                cookie_115,
-                local_path,
-                job.get("file_name"),
-                job.get("target_cid") or "0",
-                info.get("sha1") or "",
-                int(info.get("size") or size or 0),
-                on_upload,
-                cancelled,
-            )
-        else:
-            result = upload(cookie_115, local_path, job, info, settings, on_upload, cancelled)
-        result = result if isinstance(result, dict) else {}
-        report("done", result.get("message") or "完成", 100)
+            if upload is None:
+                result = upload_file(
+                    cookie_115,
+                    local_path,
+                    job.get("file_name"),
+                    job.get("target_cid") or "0",
+                    info.get("sha1") or "",
+                    int(info.get("size") or size or 0),
+                    on_upload,
+                    cancelled,
+                )
+            else:
+                result = upload(cookie_115, local_path, job, info, settings, on_upload, cancelled)
+            result = result if isinstance(result, dict) else {}
+            report("done", result.get("message") or "完成", 100)
+        finally:
+            _end_upload()
         remover = remove_source or (lambda acc, item: _delete_quark_source(acc, item.get("quark_fid")))
         remover(account, job)
         return store.get(job_id)
@@ -913,11 +947,8 @@ def materialize_share_file(account, job, store):
     raise RuntimeError("夸克中转目录里没有找到这个文件")
 
 
-def run_queued_job(store, run_one):
-    """执行一个排队任务。没有排队任务时返回空。"""
-    job = store.claim_next_queued()
-    if not job:
-        return None
+def finish_claimed_job(store, job, run_one):
+    """执行一个已经从队列取出的任务。"""
     try:
         run_one(job)
     except Exception as exc:
@@ -932,11 +963,19 @@ def run_queued_job(store, run_one):
     return store.get(job.get("id"))
 
 
+def run_queued_job(store, run_one, max_downloading=1):
+    """执行一个排队任务。没有空闲下载名额时返回空。"""
+    job = store.claim_next_queued(max_downloading)
+    if not job:
+        return None
+    return finish_claimed_job(store, job, run_one)
+
+
 _worker_started = False
 
 
-def start_background_worker(run_one, interval_seconds, poll_seconds=2):
-    """在常驻进程里串行处理传输队列。任务脚本把文件写入队列后就可以退出。"""
+def start_background_worker(run_one, interval_seconds, poll_seconds=2, file_parallel=None):
+    """在常驻进程里处理传输队列。下载可以并行，上传到 115 仍然一个一个来。"""
     global _worker_started
     with _store_guard:
         if _worker_started:
@@ -959,12 +998,21 @@ def start_background_worker(run_one, interval_seconds, poll_seconds=2):
                     continue
                 get_store().requeue_interrupted()
                 while True:
-                    finished = run_queued_job(get_store(), run_one)
-                    if finished:
-                        delay = interval_seconds() if callable(interval_seconds) else interval_seconds
-                        time.sleep(max(0, float(delay or 0)))
-                    else:
-                        time.sleep(max(1, float(poll_seconds or 2)))
+                    try:
+                        limit = file_parallel() if callable(file_parallel) else file_parallel
+                        limit = max(1, min(5, int(limit or 1)))
+                    except (TypeError, ValueError):
+                        limit = 1
+                    job = get_store().claim_next_queued(limit)
+                    if job:
+                        threading.Thread(
+                            target=finish_claimed_job,
+                            args=(get_store(), job, run_one),
+                            name="cross-fill-file",
+                            daemon=True,
+                        ).start()
+                        continue
+                    time.sleep(max(1, float(poll_seconds or 2)))
             except Exception:
                 time.sleep(max(1, float(poll_seconds or 2)))
             finally:
