@@ -79,18 +79,19 @@ class PanSou:
         # 默认返回 unknown
         return "unknown"
 
-    def search(self, keyword: str):
+    def search(self, keyword: str, provider: str = "quark"):
         """
-        搜索资源（仅返回夸克网盘结果）
+        搜索资源，按 provider 返回夸克或 115 分享链接。
         返回：{"success": True, "data": [{taskname, content, shareurl, tags[], pansou_source}]}
         """
         if not self.server:
             return {"success": False, "message": "PanSou未配置服务器"}
 
+        provider = "115" if str(provider or "").strip() == "115" else "quark"
         # 与 PanSou 网页一致：res=merge 返回经排序/去重/过滤后的 merged_by_type，避免 TG 原始 results 的单字匹配噪声
         params = {
             "kw": keyword,
-            "cloud_types": "quark",  # 单个类型用字符串，多个类型用逗号分隔
+            "cloud_types": "115" if provider == "115" else "quark",
             "res": "merge"
         }
         
@@ -119,7 +120,7 @@ class PanSou:
             s = text
             import re
             s = re.sub(r"https?://\S+", "", s)
-            s = re.sub(r"\bpan\.quark\.cn/\S+", "", s)
+            s = re.sub(r"\b(?:pan\.quark\.cn|115\.com|115cdn\.com|anxia\.com)/\S+", "", s)
             s = re.sub(r"\s+", " ", s).strip(" -|·,，：:；;" + " ")
             return s.strip()
         
@@ -210,23 +211,28 @@ class PanSou:
         except Exception as e:
             return {"success": False, "message": f"解析PanSou结果失败: {str(e)}"}
         
-        # 二次过滤：确保只返回夸克网盘链接
+        # 二次过滤：只保留当前任务网盘的链接
+        def matches_provider(url: str, tags) -> bool:
+            text = str(url or "").lower()
+            tag_text = " ".join(str(tag or "").lower() for tag in (tags or []))
+            is_115 = any(host in text for host in ("115.com", "115cdn.com", "anxia.com")) or "115" in tag_text.split()
+            if provider == "115":
+                return is_115
+            return (not is_115) and (("quark" in tag_text) or ("pan.quark.cn" in text) or ("pan.qoark.cn" in text))
+
         if cleaned:
             filtered = []
             for item in cleaned:
                 try:
-                    url = item.get("shareurl", "")
-                    tags = item.get("tags", []) or []
-                    # 检查是否为夸克网盘（支持 pan.quark.cn 和已解析的 pan.qoark.cn）
-                    is_quark = ("quark" in tags) or ("pan.quark.cn" in url) or ("pan.qoark.cn" in url)
-                    if is_quark:
+                    if matches_provider(item.get("shareurl", ""), item.get("tags", []) or []):
                         filtered.append(item)
                 except Exception:
                     continue
             cleaned = filtered
         
         if not cleaned:
-            return {"success": False, "message": "PanSou搜索无夸克网盘结果"}
+            label = "115" if provider == "115" else "夸克"
+            return {"success": False, "message": f"PanSou搜索无{label}网盘结果"}
         
         # 去重：按 shareurl 归并，保留发布时间最新的记录
         def to_ts(date_str: str) -> float:

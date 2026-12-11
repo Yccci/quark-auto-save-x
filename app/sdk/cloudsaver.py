@@ -93,20 +93,22 @@ class CloudSaver:
                     }
             return {"success": False, "message": result.get("message", "未知错误")}
 
-    def clean_search_results(self, search_results):
+    def clean_search_results(self, search_results, provider="quark"):
         """
         清洗搜索结果
 
         Args:
             search_results (list): 搜索结果列表
+            provider (str): quark 或 115，只保留对应网盘链接
 
         Returns:
-            list: 夸克网盘链接列表
+            list: 对应网盘的分享链接列表
         """
+        provider = "115" if str(provider or "").strip() == "115" else "quark"
         pattern_title = r"(名称|标题)[：:]?(.*)"
         pattern_content = r"(描述|简介)[：:]?(.*)(链接|标签)"
         clean_results = []
-        # 工具：移除标题中的链接（http/https 以及常见裸域名的夸克分享）
+        # 工具：移除标题中的链接（http/https 以及常见裸域名分享）
         def strip_links(text: str) -> str:
             if not isinstance(text, str):
                 return text
@@ -114,17 +116,25 @@ class CloudSaver:
             import re
             # 去除 http/https 链接
             s = re.sub(r"https?://\S+", "", s)
-            # 去除裸域夸克分享链接（不带协议的 pan.quark.cn/...）
-            s = re.sub(r"\bpan\.quark\.cn/\S+", "", s)
+            # 去除裸域分享链接（不带协议）
+            s = re.sub(r"\b(?:pan\.quark\.cn|115\.com|115cdn\.com|anxia\.com)/\S+", "", s)
             # 收尾多余空白和分隔符
             s = re.sub(r"\s+", " ", s).strip(" -|·,，：:；;" + " ")
             return s.strip()
+        def link_provider(link) -> str:
+            cloud_type = str((link or {}).get("cloudType") or "").strip().lower()
+            url = str((link or {}).get("link") or "").lower()
+            if cloud_type in ("115", "115pan", "pan115") or any(host in url for host in ("115.com", "115cdn.com", "anxia.com")):
+                return "115"
+            if cloud_type == "quark" or "pan.quark.cn" in url or "pan.qoark.cn" in url:
+                return "quark"
+            return ""
         link_array = []
         for channel in search_results:
             for item in channel.get("list", []):
                 cloud_links = item.get("cloudLinks", [])
                 for link in cloud_links:
-                    if link.get("cloudType") == "quark":
+                    if link_provider(link) == provider:
                         # 清洗标题
                         title = item.get("title", "")
                         if match := re.search(pattern_title, title, re.DOTALL):

@@ -3502,6 +3502,7 @@ def get_task_suggestions():
         return jsonify({"success": False, "message": "未登录"})
     query = request.args.get("q", "").lower()
     deep = request.args.get("d", "").lower()
+    provider = "115" if request.args.get("provider", "").strip() == "115" else "quark"
     
     # 提取剧名，去除季数信息
     def extract_show_name(task_name):
@@ -3561,7 +3562,7 @@ def get_task_suggestions():
                 if search.get("new_token"):
                     cs_data["token"] = search.get("new_token")
                     Config.write_json(CONFIG_PATH, config_data)
-                search_results = cs.clean_search_results(search.get("data"))
+                search_results = cs.clean_search_results(search.get("data"), provider)
                 if isinstance(search_results, list):
                     # 为 CloudSaver 结果补齐来源字段
                     for it in search_results:
@@ -3577,7 +3578,7 @@ def get_task_suggestions():
         if ps_data and ps_data.get("server") and PanSou is not None:
             try:
                 ps = PanSou(ps_data.get("server"))
-                result = ps.search(search_query)
+                result = ps.search(search_query, provider)
                 if result.get("success") and isinstance(result.get("data"), list):
                     # 为 PanSou 结果补齐来源字段
                     for it in result.get("data"):
@@ -3605,11 +3606,14 @@ def get_task_suggestions():
                 if not url:
                     return ""
                 u = url.strip()
-                # 仅取夸克分享ID: pan.quark.cn/s/<id>[?...]
-                # 同时支持直接传入ID的情况
+                # 取分享ID: pan.quark.cn/s/<id> 或 115.com/s/<id>
                 match = re.search(r"/s/([^\?/#\s]+)", u)
                 if match:
-                    return match.group(1)
+                    share_id = match.group(1)
+                    lower = u.lower()
+                    if any(host in lower for host in ("115.com", "115cdn.com", "anxia.com")):
+                        return "115:" + share_id
+                    return share_id
                 # 如果没有域名路径，尝试去掉查询参数
                 return u.split('?')[0]
             except Exception:
