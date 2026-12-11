@@ -10607,6 +10607,31 @@
           if (base && name) return `${base}/${name}`;
           return base || name;
         },
+        tmdbSaveFolder(task) {
+          if (!task || !task.tmdb_title) return "";
+          const title = this.normalizeTaskFolderName(task.tmdb_title);
+          if (!title) return "";
+          const year = String(task.tmdb_year || "").trim();
+          return year ? `${title} (${year})` : title;
+        },
+        presetPathSuffix(task) {
+          const savepath = String((task && task.savepath) || "").trim().replace(/\/+$/, "");
+          if (!savepath) return "";
+          const preset = this.findSavePathPreset(this.matchPresetKeywordBySavepath(savepath));
+          const base = preset ? String(preset.path || "").trim().replace(/\/+$/, "") : "";
+          if (!base || (savepath !== base && !savepath.startsWith(base + "/"))) return "";
+          return savepath.slice(base.length).replace(/^\/+/, "");
+        },
+        folderForSavePathPreset(task) {
+          const recommended = this.tmdbSaveFolder(task);
+          const suffix = this.presetPathSuffix(task);
+          const taskName = this.normalizeTaskFolderName(task && task.taskname);
+          if (recommended && (!suffix || suffix === taskName)) return recommended;
+          if (recommended && taskName && suffix.startsWith(taskName + "/")) {
+            return recommended + suffix.slice(taskName.length);
+          }
+          return suffix || (task && task.taskname) || "";
+        },
         addSavePathPreset() {
           if (!this.formData.task_settings) this.$set(this.formData, "task_settings", {});
           if (!Array.isArray(this.formData.task_settings.save_path_presets)) {
@@ -10722,7 +10747,7 @@
           if (!preset) return;
           this.rememberSavePathPreset(task, preset.keyword);
           if (select) this.restoreSavePathPresetSelect(select, preset.keyword);
-          task.savepath = this.buildSavePathFromPreset(preset, task.taskname);
+          task.savepath = this.buildSavePathFromPreset(preset, this.folderForSavePathPreset(task));
           this.applyPresetFilterwords(task, preset);
           if (this.smart_param.index === -1
               ? task === this.createTask.taskData
