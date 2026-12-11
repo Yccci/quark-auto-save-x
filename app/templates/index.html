@@ -2191,6 +2191,7 @@
                   <tr>
                     <th>任务</th>
                     <th>文件</th>
+                    <th>大小</th>
                     <th>状态</th>
                     <th>进度</th>
                     <th>说明</th>
@@ -2201,6 +2202,7 @@
                   <tr v-for="job in crossFillJobs" :key="job.id">
                     <td data-label="任务">{{ job.taskname }}</td>
                     <td data-label="文件">{{ job.file_name }}</td>
+                    <td data-label="大小">{{ job.size ? formatFileSize(job.size) : '—' }}</td>
                     <td data-label="状态">{{ job.status_text }}</td>
                     <td data-label="进度">{{ job.progress || 0 }}%<template v-if="job.speed_text && (job.status === 'downloading' || job.status === 'uploading')"> · {{ job.speed_text }}</template></td>
                     <td data-label="说明">{{ job.message }}</td>
