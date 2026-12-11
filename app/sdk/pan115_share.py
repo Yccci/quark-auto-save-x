@@ -879,7 +879,20 @@ _QUALITY_PRIORITY_ALIASES = {
     "720p": "hd",
     "480p": "sd",
 }
-_SIDECAR_EXTS = (".srt", ".ass", ".ssa", ".sub", ".idx", ".sup", ".nfo", ".jpg", ".jpeg", ".png", ".webp", ".txt")
+_SUBTITLE_EXTS = (".srt", ".ass", ".ssa", ".sub", ".idx", ".sup")
+_SIDECAR_EXTS = _SUBTITLE_EXTS + (".nfo", ".jpg", ".jpeg", ".png", ".webp", ".txt")
+_SUBTITLE_LANGS = (
+    ("zh-hans", "chs"),
+    ("zh-hant", "cht"),
+    ("简体", "chs"),
+    ("繁体", "cht"),
+    ("简中", "chs"),
+    ("繁中", "cht"),
+    ("chs", "chs"),
+    ("cht", "cht"),
+    ("sc", "chs"),
+    ("tc", "cht"),
+)
 _EXTRA_MEDIA_RE = re.compile(r"(?i)(?:\[(?:nced|ncop)\d*\]|\b(?:nced|ncop|menu|sample|trailer)\d*\b)")
 
 
@@ -1022,14 +1035,31 @@ def _bare_episode_number(text: str) -> int:
         if value <= 0 or value > 5000 or 1900 <= value <= 2099 or value in _NON_EPISODE_NUMBERS:
             return 0
         return value
-    # GOSICK 03.mp4 这类片尾集号。年份和分辨率已经从上面去掉。
-    trailing = re.search(r"(?:^|[\s._\-\[\]【】()（）])(\d{1,3})\s*$", stripped.strip())
+    value = _trailing_episode_number(stripped)
+    if value:
+        return value
+    return _trailing_episode_number(_strip_subtitle_language(stripped))
+
+
+def _trailing_episode_number(text: str) -> int:
+    """GOSICK 03.mp4 这类片尾集号。年份和分辨率应该已经去掉。"""
+    trailing = re.search(r"(?:^|[\s._\-\[\]【】()（）])(\d{1,3})\s*$", str(text or "").strip())
     if not trailing:
         return 0
     value = int(trailing.group(1))
     if value <= 0 or value in _NON_EPISODE_NUMBERS:
         return 0
     return value
+
+
+def _strip_subtitle_language(text: str) -> str:
+    current = str(text or "").strip()
+    pattern = r"(?i)[._\-\s\[]+(?:zh-hans|zh-hant|chs|cht|sc|tc|zh|chi|eng|jpn|简体|繁体|简中|繁中|中字)\]?$"
+    while True:
+        updated = re.sub(pattern, "", current).strip()
+        if updated == current:
+            return current
+        current = updated
 
 
 def normalize_episode_counts(counts) -> Dict[int, int]:
@@ -1086,14 +1116,87 @@ def file_identity(name: str, context: str = "") -> str:
     return "name:" + stem if stem else ""
 
 
+def is_subtitle_file(name: str) -> bool:
+    return str(name or "").lower().endswith(_SUBTITLE_EXTS)
+
+
+def subtitle_language_tag(name: str) -> str:
+    """从字幕文件名里取出简繁标记。没有就返回空字符串。"""
+    stem = re.sub(r"\.[^.]+$", "", str(name or ""))
+    for raw, tag in _SUBTITLE_LANGS:
+        if re.search(rf"(?i)(?:^|[\s._\-\[\]【】]){re.escape(raw)}(?:$|[\s._\-\[\]【】])", stem):
+            return tag
+    return ""
+
+
+def subtitle_match_key(name: str, context: str = "") -> str:
+    if not is_subtitle_file(name):
+        return ""
+    key = episode_key(name, context)
+    if not key:
+        return ""
+    ext = ""
+    text = str(name or "")
+    dot = text.rfind(".")
+    if dot > 0:
+        ext = text[dot:].lower()
+    return f"{key}:{ext}:{subtitle_language_tag(name)}"
+
+
 def is_cross_fill_media(name: str) -> bool:
-    """跨盘补源只处理正片。字幕、图片和 NCED 这类附带文件不下载。"""
+    """跨盘补源的正片。字幕单独处理，图片和 NCED 不下载。"""
     text = str(name or "").strip()
     if not text or text.lower().endswith(_SIDECAR_EXTS):
         return False
     if _EXTRA_MEDIA_RE.search(text):
         return False
     return True
+
+
+def choose_subtitles_to_receive(subtitles, videos, existing_names) -> List[dict]:
+    """给选中的正片配字幕。同一集、同一扩展名、同一语言只留一份，优先和正片同一个分享。"""
+    video_share = {}
+    for item in videos or []:
+        if not isinstance(item, dict):
+            continue
+        key = episode_key(str(item.get("file_name") or ""), str(item.get("context_name") or ""))
+        if key and key not in video_share:
+            video_share[key] = str(item.get("pwd_id") or item.get("share_url") or "")
+    for name in existing_names or []:
+        if is_subtitle_file(name):
+            continue
+        key = episode_key(str(name or ""))
+        if key and key not in video_share:
+            video_share[key] = ""
+    existing = {subtitle_match_key(name) for name in (existing_names or []) if subtitle_match_key(name)}
+    best = {}
+    for item in subtitles or []:
+        if not isinstance(item, dict) or item.get("dir"):
+            continue
+        name = str(item.get("file_name") or "")
+        context = str(item.get("context_name") or "")
+        if not is_subtitle_file(name) or _EXTRA_MEDIA_RE.search(name):
+            continue
+        key = episode_key(name, context)
+        match = subtitle_match_key(name, context)
+        if not key or key not in video_share or not match or match in existing:
+            continue
+        share = str(item.get("pwd_id") or item.get("share_url") or "")
+        same_share = 1 if video_share.get(key) and share == video_share.get(key) else 0
+        try:
+            size = int(item.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        current = best.get(match)
+        if current is None or (same_share, size) > current[0]:
+            best[match] = ((same_share, size), item)
+    picked = [pair[1] for pair in best.values()]
+    picked.sort(key=lambda item: (
+        episode_key(str(item.get("file_name") or ""), str(item.get("context_name") or "")) or "zzz",
+        subtitle_language_tag(str(item.get("file_name") or "")),
+        str(item.get("file_name") or ""),
+    ))
+    return picked
 
 
 def describe_cross_fill_choice(candidates, existing_names, missing_count=0, max_files=1) -> List[str]:

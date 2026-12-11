@@ -6057,11 +6057,11 @@ def _cross_fill_upload_name(task, filename, context=""):
     if not isinstance(task, dict) or not task.get("use_tmdb_naming"):
         return filename
     try:
-        from app.sdk.pan115_share import parse_season_episode
+        from app.sdk.pan115_share import is_subtitle_file, parse_season_episode, subtitle_language_tag
         from app.sdk.tmdb_naming import build_tmdb_filename, resolve_tmdb_naming_meta
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from app.sdk.pan115_share import parse_season_episode
+        from app.sdk.pan115_share import is_subtitle_file, parse_season_episode, subtitle_language_tag
         from app.sdk.tmdb_naming import build_tmdb_filename, resolve_tmdb_naming_meta
     meta, issue = resolve_tmdb_naming_meta(task, CONFIG_DATA)
     if not meta:
@@ -6076,6 +6076,11 @@ def _cross_fill_upload_name(task, filename, context=""):
     if name_issue or not new_name:
         print(f"TMDB自动命名保留原名: {filename}（{name_issue or '无法生成文件名'}）")
         return filename
+    if is_subtitle_file(filename):
+        language = subtitle_language_tag(filename)
+        base, ext = os.path.splitext(new_name)
+        if language and not base.lower().endswith("." + language):
+            new_name = f"{base}.{language}{ext}"
     if new_name != filename:
         print(f"TMDB自动命名: {filename} → {new_name}")
     return new_name
@@ -6094,8 +6099,10 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             choose_files_to_receive,
             describe_cross_fill_choice,
             ensure_115_save_dir,
+            choose_subtitles_to_receive,
             file_allowed_by_tmdb,
             is_cross_fill_media,
+            is_subtitle_file,
             list_115_own_filenames,
         )
     except ImportError:
@@ -6111,8 +6118,10 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             choose_files_to_receive,
             describe_cross_fill_choice,
             ensure_115_save_dir,
+            choose_subtitles_to_receive,
             file_allowed_by_tmdb,
             is_cross_fill_media,
+            is_subtitle_file,
             list_115_own_filenames,
         )
     if not task_wants_cross_fill(task):
@@ -6177,27 +6186,34 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
                 print(f"按 TMDB 集数跳过 {skipped} 个文件")
         if task.get("use_tmdb_naming"):
             print("命名规则: TMDB自动命名")
-        before_media = len(candidates)
-        candidates = [
-            item for item in candidates
-            if item.get("dir") or is_cross_fill_media(item.get("file_name") or "")
-        ]
-        skipped_extra = before_media - len(candidates)
+        videos = []
+        subtitles = []
+        for item in candidates:
+            name = item.get("file_name") or ""
+            if is_subtitle_file(name):
+                subtitles.append(item)
+            elif item.get("dir") or is_cross_fill_media(name):
+                videos.append(item)
+        skipped_extra = len(candidates) - len(videos) - len(subtitles)
         if skipped_extra:
-            print(f"跳过字幕、图片和特典 {skipped_extra} 个")
+            print(f"跳过图片和特典 {skipped_extra} 个")
         dest_cid = ensure_115_save_dir(cookie, task.get("savepath") or "", rate)
         existing = list_115_own_filenames(cookie, dest_cid, rate)
         chosen = choose_files_to_receive(
-            candidates,
+            videos,
             existing,
             task.get("video_qualities"),
             episode_counts,
             media_type,
             task.get("quality_priority") or "",
         )
-        for line in describe_cross_fill_choice(candidates, existing, len(chosen), settings["max_files"]):
+        for line in describe_cross_fill_choice(videos, existing, len(chosen), settings["max_files"]):
             print(line)
         chosen = limit_cross_fill_files(chosen, settings["max_files"])
+        chosen_subtitles = choose_subtitles_to_receive(subtitles, chosen, existing)
+        if chosen_subtitles:
+            print(f"字幕 {len(chosen_subtitles)} 个，和正片使用同一套 TMDB 文件名")
+        chosen = list(chosen) + chosen_subtitles
         if not chosen:
             print("跨盘补源：夸克没有可补的缺集")
             return

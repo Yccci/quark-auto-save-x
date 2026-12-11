@@ -245,6 +245,7 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(episode_key("[Ygm] GOSICK [03][Ma10p_2160p][x265_flac_ass].mkv"), "S01E03")
         self.assertFalse(is_cross_fill_media("[Ygm] GOSICK [NCED02][Ma10p_2160p][x265_flac].mkv"))
         self.assertFalse(is_cross_fill_media("GOSICK 03.ass"))
+        self.assertEqual(episode_key("GOSICK 03.chs.ass"), "S01E03")
         media = [
             item for item in [
                 {"file_name": "GOSICK 03.mp4", "size": 800},
@@ -262,6 +263,22 @@ class CrossFillTests(unittest.TestCase):
                 "GOSICK 10.mp4",
             ],
         )
+
+    def test_subtitles_follow_the_selected_episode_and_keep_language(self):
+        from app.sdk.pan115_share import choose_subtitles_to_receive, subtitle_language_tag
+
+        videos = [{"file_name": "[Ygm] GOSICK [03][Ma10p_2160p].mkv", "size": 2000, "pwd_id": "4k"}]
+        subs = [
+            {"file_name": "GOSICK 03.ass", "size": 10, "pwd_id": "1080"},
+            {"file_name": "GOSICK 03.chs.ass", "size": 12, "pwd_id": "1080"},
+            {"file_name": "[Ygm] GOSICK [03].cht.ass", "size": 8, "pwd_id": "4k"},
+            {"file_name": "GOSICK 10.ass", "size": 9, "pwd_id": "1080"},
+        ]
+        chosen = choose_subtitles_to_receive(subs, videos, ["哥特萝莉侦探事件簿 (2011) - S01E03.ass"])
+        names = [item["file_name"] for item in chosen]
+        self.assertEqual(names, ["GOSICK 03.chs.ass", "[Ygm] GOSICK [03].cht.ass"])
+        self.assertEqual(subtitle_language_tag("GOSICK 03.chs.ass"), "chs")
+        self.assertEqual(subtitle_language_tag("[Ygm] GOSICK [03].cht.ass"), "cht")
 
     def test_season_folder_episode_matches_existing_tmdb_name(self):
         from app.sdk.pan115_share import _name_for_identity, choose_files_to_receive
