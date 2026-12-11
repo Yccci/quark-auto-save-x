@@ -382,11 +382,6 @@
               </a>
             </li>
             <li class="nav-item">
-              <a class="nav-link" href="#" :class="{active: activeTab === 'history'}" @click="changeTab('history')">
-                <i class="bi bi-clock-history"></i> <span class="nav-text">转存记录</span>
-              </a>
-            </li>
-            <li class="nav-item">
               <a class="nav-link" href="#" :class="{active: activeTab === 'filemanager'}" @click="changeTab('filemanager')">
                 <i class="bi bi-archive"></i> <span class="nav-text">文件整理</span>
               </a>
@@ -1674,217 +1669,6 @@
             <div class="row" v-if="tasklist.viewMode === 'list'">
               <div class="col-sm-12 d-flex justify-content-end">
                 <button type="button" class="btn btn-outline-primary" @click="addTask()" title="添加任务"><i class="bi bi-plus-lg"></i></button>
-              </div>
-            </div>
-          </div>
-
-          <div v-if="activeTab === 'history'">
-            <div style="height: 20px;"></div>
-            <div class="row tasklist-filter-row" style="margin-bottom: 20px;">
-              <div class="col-xl-4 col-lg-4 col-md-6 mb-2 mb-lg-0">
-                <div class="input-group">
-                  <div class="input-group-prepend">
-                    <span class="input-group-text">名称筛选</span>
-                  </div>
-                  <input type="text" class="form-control" v-model="historyNameFilter" placeholder="任务或转存为名称关键词">
-                  <div class="input-group-append">
-                    <button type="button" class="btn btn-outline-secondary filter-btn-square" @click="clearData('historyNameFilter')"><i class="bi bi-x-lg"></i></button>
-                  </div>
-                </div>
-              </div>
-              <div class="col-xl-4 col-lg-4 col-md-6 mb-2 mb-lg-0">
-                <div class="input-group">
-                  <div class="input-group-prepend">
-                    <span class="input-group-text">任务筛选</span>
-                  </div>
-                  <div class="position-relative" style="flex: 1;">
-                    <select class="form-control task-filter-select" v-model="historyTaskSelected" style="padding-left: 8px !important; text-indent: 0 !important; display: flex !important; align-items: center !important; line-height: 1.5 !important; padding-right: 8px !important;">
-                      <option value="">全部</option>
-                      <option v-for="task in historyTasks" :value="task" v-html="task"></option>
-                    </select>
-                  </div>
-                  <div class="input-group-append">
-                    <button type="button" class="btn btn-outline-secondary filter-btn-square" @click="clearData('historyTaskSelected')"><i class="bi bi-x-lg"></i></button>
-                  </div>
-                </div>
-              </div>
-              <div class="col-xl-4 col-lg-4 col-md-6">
-                <div class="input-group">
-                  <div class="input-group-prepend">
-                    <span class="input-group-text">状态筛选</span>
-                  </div>
-                  <div class="position-relative" style="flex: 1;">
-                    <select class="form-control task-filter-select"
-                            v-model="historyStatusFilter"
-                            style="padding-left: 8px !important; text-indent: 0 !important; display: flex !important; align-items: center !important; line-height: 1.5 !important; padding-right: 8px !important;">
-                      <option value="">全部</option>
-                      <option value="incomplete">未完成</option>
-                      <option value="ongoing">进行中</option>
-                      <option value="completed">已完成</option>
-                      <option value="airing">播出中</option>
-                      <option value="finale">本季终</option>
-                      <option value="ended">已完结</option>
-                      <option value="unmatched">未匹配</option>
-                      <option value="ended_task">已结束</option>
-                    </select>
-                  </div>
-                  <div class="input-group-append">
-                    <button type="button" class="btn btn-outline-secondary filter-btn-square" @click="clearData('historyStatusFilter')"><i class="bi bi-x-lg"></i></button>
-                  </div>
-                </div>
-              </div>
-            </div>
-            
-            <div class="table-responsive" ref="historyTableContainer">
-              <table class="table table-hover selectable-records">
-                <thead>
-                  <tr>
-                    <th style="width:10%" class="cursor-pointer" @click="sortHistory('transfer_time')">转存日期 <i v-if="historyParams.sortBy === 'transfer_time'" :class="historyParams.order === 'asc' ? 'bi bi-arrow-up' : 'bi bi-arrow-down'"></i></th>
-                    <th style="width:18%" class="cursor-pointer" @click="sortHistory('task_name')">任务名称 <i v-if="historyParams.sortBy === 'task_name'" :class="historyParams.order === 'asc' ? 'bi bi-arrow-up' : 'bi bi-arrow-down'"></i></th>
-                    <th style="width:25%" class="cursor-pointer" @click="sortHistory('original_name')">原文件 <i v-if="historyParams.sortBy === 'original_name'" :class="historyParams.order === 'asc' ? 'bi bi-arrow-up' : 'bi bi-arrow-down'"></i></th>
-                    <th style="width:25%" class="cursor-pointer" @click="sortHistory('renamed_to')">转存为 <i v-if="historyParams.sortBy === 'renamed_to'" :class="historyParams.order === 'asc' ? 'bi bi-arrow-up' : 'bi bi-arrow-down'"></i></th>
-                    <th style="width:7%; min-width: 60px;" class="cursor-pointer file-size-column" @click="sortHistory('file_size')">大小 <i v-if="historyParams.sortBy === 'file_size'" :class="historyParams.order === 'asc' ? 'bi bi-arrow-up' : 'bi bi-arrow-down'"></i></th>
-                    <th style="width:10%" class="cursor-pointer" @click="sortHistory('modify_date')">修改日期 <i v-if="historyParams.sortBy === 'modify_date'" :class="historyParams.order === 'asc' ? 'bi bi-arrow-up' : 'bi bi-arrow-down'"></i></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-if="history.hasLoaded && filteredHistoryRecords.length === 0">
-                    <td colspan="6" class="text-center">暂无记录</td>
-                  </tr>
-                  <tr v-for="(record, index) in filteredHistoryRecords" :key="record.id" 
-                      :class="{'selected-record': selectedRecords.includes(record.id)}" 
-                      @click="selectRecord($event, record.id)">
-                    <td>{{ record.transfer_time_readable }}</td>
-                    <td class="position-relative">
-                      <div v-if="!record._expandedFields || !record._expandedFields.includes('task_name')" 
-                           class="text-truncate" 
-                           :title="record.task_name" 
-                           v-check-overflow="index + '|task_name'"
-                           :class="{'task-name-hover': true}"
-                           @click.stop="filterByTaskName(record.task_name, $event)">
-                        {{ record.task_name }}
-                      </div>
-                      <div class="expand-button" v-if="isTextTruncated(record.task_name, index, 'task_name')" @click.stop="toggleExpand(index, 'task_name', $event)">
-                        <i :class="record._expandedFields && record._expandedFields.length > 0 ? 'bi bi-chevron-up' : 'bi bi-chevron-down'"></i>
-                      </div>
-                      <div class="expanded-text task-name-hover" v-if="record._expandedFields && record._expandedFields.includes('task_name')" @click.stop="filterByTaskName(record.task_name, $event)">
-                        {{ record.task_name }}
-                      </div>
-                    </td>
-                    <td class="position-relative">
-                      <div v-if="!record._expandedFields || !record._expandedFields.includes('original_name')" 
-                           class="text-truncate" 
-                           :title="record.original_name" 
-                           v-check-overflow="index + '|original_name'">
-                        {{ record.original_name }}
-                      </div>
-                      <div class="expand-button" v-if="isTextTruncated(record.original_name, index, 'original_name')" @click.stop="toggleExpand(index, 'original_name', $event)">
-                        <i :class="record._expandedFields && record._expandedFields.length > 0 ? 'bi bi-chevron-up' : 'bi bi-chevron-down'"></i>
-                      </div>
-                      <div class="expanded-text" v-if="record._expandedFields && record._expandedFields.includes('original_name')">
-                        {{ record.original_name }}
-                      </div>
-                    </td>
-                    <td class="position-relative">
-                      <div v-if="!record._expandedFields || !record._expandedFields.includes('renamed_to')"
-                           class="text-truncate"
-                           :title="record.renamed_to"
-                           v-check-overflow="index + '|renamed_to'">
-                        {{ record.renamed_to }}
-                        <span v-if="isRecordUpdatedToday(record) && shouldShowTodayIndicator()"
-                              class="task-today-indicator"
-                              :class="getTodayIndicatorClass()">
-                          <i class="bi bi-stars"></i>
-                        </span>
-                      </div>
-                      <div class="expand-button" v-if="isTextTruncated(record.renamed_to, index, 'renamed_to')" @click.stop="toggleExpand(index, 'renamed_to', $event)">
-                        <i :class="record._expandedFields && record._expandedFields.length > 0 ? 'bi bi-chevron-up' : 'bi bi-chevron-down'"></i>
-                      </div>
-                      <div class="expanded-text" v-if="record._expandedFields && record._expandedFields.includes('renamed_to')">
-                        {{ record.renamed_to }}
-                        <span v-if="isRecordUpdatedToday(record) && shouldShowTodayIndicator()"
-                              class="task-today-indicator"
-                              :class="getTodayIndicatorClass()">
-                          <i class="bi bi-stars"></i>
-                        </span>
-                      </div>
-                    </td>
-                    <td class="file-size-cell">
-                      <span class="file-size-value">{{ record.file_size_readable }}</span>
-                      <span v-if="showHistoryDeleteBtn(record)" class="delete-record-btn" @click.stop="deleteRecord(record.id, record.original_name)" title="删除记录">
-                        <i class="bi bi-trash3"></i>
-                      </span>
-                    </td>
-                    <td>{{ record.modify_date_readable }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            
-            <!-- 分页控制 -->
-            <div class="pagination-container d-flex justify-content-between align-items-center mt-3" ref="historyPaginationContainer">
-              <div class="page-info text-secondary">
-                显示 {{ history.pagination && history.pagination.total_records > 0 ? ((historyParams.page - 1) * historyParams.page_size + 1) + '-' + Math.min(historyParams.page * historyParams.page_size, history.pagination.total_records) : '0' }} 条，<span class="history-total-records-wrap"
-                      @mouseenter="historyTotalHover = true"
-                      @mouseleave="historyTotalHover = false">共 {{ history.pagination ? history.pagination.total_records : 0 }} 条记录<template v-if="selectedRecords.length === 0 && historyTotalHover && history.pagination && history.pagination.total_records > 0">，<span class="history-select-all-btn" @click.stop="selectAllHistoryRecords">全选</span></template></span>{{ selectedRecords.length > 0 ? '，已选中 ' + selectedRecords.length + ' 条记录' : '' }}
-              </div>
-              <div class="pagination-controls d-flex align-items-center">
-                <button type="button" class="btn btn-outline-secondary btn-sm mx-1" :class="{ disabled: historyParams.page <= 1 }" @click="changePage(historyParams.page - 1)" :disabled="historyParams.page <= 1">
-                  <i class="bi bi-chevron-left"></i>
-                </button>
-                
-                <!-- 分页按钮 -->
-                <template v-if="totalPages > 0">
-                  <!-- 第一页按钮 -->
-                  <button type="button" class="btn btn-sm mx-1" 
-                          :class="historyParams.page === 1 ? 'btn-primary' : 'btn-outline-secondary'" 
-                          @click="changePage(1)">
-                    1
-                  </button>
-                  
-                  <!-- 省略号(前) -->
-                  <span class="mx-1" v-if="getVisiblePageNumbers().length > 0 && getVisiblePageNumbers()[0] > 2">...</span>
-                  
-                  <!-- 中间页码 -->
-                  <button v-for="page in getVisiblePageNumbers()" :key="page" type="button" 
-                          class="btn btn-sm mx-1" 
-                          :class="historyParams.page === page ? 'btn-primary' : 'btn-outline-secondary'" 
-                          @click="changePage(page)">
-                    {{ page }}
-                  </button>
-                  
-                  <!-- 省略号(后) -->
-                  <span class="mx-1" v-if="getVisiblePageNumbers().length > 0 && getVisiblePageNumbers()[getVisiblePageNumbers().length - 1] < totalPages - 1">...</span>
-                  
-                  <!-- 最后一页按钮 -->
-                  <button v-if="totalPages > 1" type="button" class="btn btn-sm mx-1"
-                          :class="historyParams.page === totalPages ? 'btn-primary' : 'btn-outline-secondary'" 
-                          @click="changePage(totalPages)">
-                    {{ totalPages }}
-                  </button>
-                </template>
-                
-                <button type="button" class="btn btn-outline-secondary btn-sm mx-1" :class="{ disabled: historyParams.page >= totalPages }" @click="changePage(historyParams.page + 1)" :disabled="historyParams.page >= totalPages">
-                  <i class="bi bi-chevron-right"></i>
-                </button>
-              </div>
-              <div class="pagination-settings d-flex align-items-center">
-                <span class="text-secondary mr-1">跳到第</span>
-                <div class="input-group mx-1 pagination-jump-input-wrap">
-                  <input type="number" class="form-control form-control-sm pagination-jump-page-input pagination-jump-page-input-history" v-model.number="gotoPage" min="1" :max="totalPages"
-                         :style="{ width: historyJumpInputWidth, minWidth: '32px', flex: '0 0 auto', padding: '0 7px 0.5px' }"
-                         @input="autoSizeJumpPageInput($event, 'history')">
-                </div>
-                <span class="text-secondary mr-2">页</span>
-                <button type="button" class="btn btn-outline-secondary btn-sm mr-2" @click="changePage(gotoPage)">确定</button>
-                <div class="dropdown">
-                  <button class="btn btn-outline-secondary btn-sm dropdown-toggle" type="button" data-toggle="dropdown" aria-expanded="false">
-                    {{ getHistoryPageSizeButtonLabel() }}
-                  </button>
-                  <div class="dropdown-menu">
-                    <a class="dropdown-item" href="#" v-for="size in getHistoryPageSizeOptions()" :key="'history-' + size" @click.prevent="changePageSizeTo(size)">{{ getHistoryPageSizeOptionLabel(size) }}</a>
-                  </div>
-                </div>
               </div>
             </div>
           </div>
@@ -5075,8 +4859,11 @@
         
         // 检查本地存储中的标签页状态
         const savedTab = localStorage.getItem('quarkAutoSave_activeTab');
-        if (savedTab) {
+        if (savedTab && savedTab !== 'history') {
           this.activeTab = savedTab;
+        } else if (savedTab === 'history') {
+          this.activeTab = 'tasklist';
+          localStorage.setItem('quarkAutoSave_activeTab', 'tasklist');
         }
         
         // 从本地存储中恢复侧边栏折叠状态
@@ -9576,6 +9363,7 @@
           });
         },
         changeTab(tab) {
+          if (tab === 'history') tab = 'tasklist';
           this.activeTab = tab;
           // 在本地存储中保存当前标签页状态
           localStorage.setItem('quarkAutoSave_activeTab', tab);
@@ -18784,8 +18572,11 @@
         
         // 检查本地存储中的标签页状态
         const savedTab = localStorage.getItem('quarkAutoSave_activeTab');
-        if (savedTab) {
+        if (savedTab && savedTab !== 'history') {
           this.activeTab = savedTab;
+        } else if (savedTab === 'history') {
+          this.activeTab = 'tasklist';
+          localStorage.setItem('quarkAutoSave_activeTab', 'tasklist');
         }
         if (this.activeTab === 'transfers') {
           this.startCrossFillPolling();
