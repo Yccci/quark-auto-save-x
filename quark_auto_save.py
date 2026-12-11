@@ -3171,7 +3171,7 @@ class Quark:
         # 应用过滤词过滤
         if task.get("filterwords"):
             share_file_list = advanced_filter_files(share_file_list, task["filterwords"])
-        share_file_list = _filter_by_video_qualities(share_file_list, task.get("video_qualities"))
+        share_file_list = _filter_by_video_qualities(share_file_list, task)
         share_file_list = _filter_by_tmdb_episodes(share_file_list, task, subdir_path)
 
         # 获取目标目录文件列表
@@ -5530,30 +5530,48 @@ _115_SUBDIR_LIMIT = 4
 _SEASON_DIR_RE = re.compile(
     r"(?i)(?:^|[^a-z0-9])(?:s\d{1,2}|season[ ._-]*\d{1,2}|第\s*\d{1,2}\s*季)(?:[^a-z0-9]|$)"
 )
-_QUALITY_LABELS = {
-    "8k": "8K",
-    "4k": "4K",
-    "1080p": "1080P",
-    "720p": "720P",
-    "480p": "480P",
-    "hdr": "HDR",
-    "dv": "杜比视界",
+_QUALITY_PRIORITY_LABELS = {
+    "ultra": "超清优先（4K > 1080P > 720P）",
+    "balanced": "均衡（1080P > 720P > 4K > 480P）",
+    "fhd": "高清优先（1080P > 4K > 720P）",
+    "hd": "流畅优先（720P > 1080P > 4K）",
+    "sd": "小体积优先（480P > 720P > 1080P）",
 }
 
 
-def _filter_by_video_qualities(file_list, qualities):
-    selected = [str(item).strip() for item in (qualities or []) if str(item or "").strip()]
-    if not selected or not file_list:
+def _filter_by_video_qualities(file_list, task):
+    """同一集按清晰度优先级只留一份，目录和字幕仍保留。"""
+    if not file_list:
         return file_list
     try:
-        from app.sdk.pan115_share import matches_selected_qualities
+        from app.sdk.pan115_share import file_identity, normalize_quality_priority, resolution_preference
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from app.sdk.pan115_share import matches_selected_qualities
-    return [
-        item for item in file_list
-        if item.get("dir") or matches_selected_qualities(item.get("file_name") or "", selected)
-    ]
+        from app.sdk.pan115_share import file_identity, normalize_quality_priority, resolution_preference
+    if isinstance(task, dict):
+        priority = normalize_quality_priority(task.get("quality_priority"), task.get("video_qualities"))
+    else:
+        priority = normalize_quality_priority(None, task)
+    best = {}
+    passthrough = []
+    for item in file_list:
+        if not isinstance(item, dict) or item.get("dir"):
+            passthrough.append(item)
+            continue
+        name = str(item.get("file_name") or "")
+        identity = file_identity(name)
+        if not identity or identity.startswith("file:"):
+            passthrough.append(item)
+            continue
+        try:
+            size = int(item.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        key = (resolution_preference(name, priority), size)
+        current = best.get(identity)
+        if current is None or key > current[0]:
+            best[identity] = (key, item)
+    return passthrough + [pair[1] for pair in best.values()]
 
 
 def _filter_by_tmdb_episodes(file_list, task, context=""):
@@ -5661,19 +5679,19 @@ def _search_115_share_urls(taskname):
     return [url for url in urls if url]
 
 
-def _115_dir_rank(name, qualities):
+def _115_dir_rank(name, quality_priority):
     try:
-        from app.sdk.pan115_share import quality_tags
+        from app.sdk.pan115_share import detect_resolution, normalize_quality_priority, resolution_preference
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from app.sdk.pan115_share import quality_tags
-    tags = quality_tags(name)
-    selected = {str(item).strip().lower() for item in (qualities or []) if str(item or "").strip()}
-    if selected and tags & selected:
-        return 0
-    if selected and tags:
-        return 3
-    if _SEASON_DIR_RE.search(str(name or "")) or tags:
+        from app.sdk.pan115_share import detect_resolution, normalize_quality_priority, resolution_preference
+    priority = normalize_quality_priority(
+        quality_priority if isinstance(quality_priority, str) else "",
+        None if isinstance(quality_priority, str) else quality_priority,
+    )
+    if detect_resolution(name):
+        return -resolution_preference(name, priority)
+    if _SEASON_DIR_RE.search(str(name or "")):
         return 1
     return 2
 
@@ -5733,13 +5751,17 @@ def _collect_115_share_files(share_url, cookie, rate, cache_ttl, qualities, star
     return files
 
 
-def _quality_text(qualities):
-    labels = []
-    for item in qualities or []:
-        key = str(item or "").strip().lower()
-        if key:
-            labels.append(_QUALITY_LABELS.get(key, key))
-    return "、".join(labels) if labels else "不限"
+def _quality_text(task):
+    try:
+        from app.sdk.pan115_share import normalize_quality_priority
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app.sdk.pan115_share import normalize_quality_priority
+    if not isinstance(task, dict):
+        priority = normalize_quality_priority(None, task)
+    else:
+        priority = normalize_quality_priority(task.get("quality_priority"), task.get("video_qualities"))
+    return _QUALITY_PRIORITY_LABELS.get(priority, priority)
 
 
 def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
@@ -5780,7 +5802,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
         print(f"任务名称: {task.get('taskname')}")
         print(f"分享链接: {task.get('shareurl') or '（按任务名称搜索）'}")
         print(f"保存路径: {task.get('savepath')}")
-        print(f"清晰度: {_quality_text(task.get('video_qualities'))}")
+        print(f"清晰度: {_quality_text(task)}")
         print("网盘: 115")
         allowed, reason = _task_in_schedule(task, ignore_execution_rules)
         if not allowed:
@@ -5820,7 +5842,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
                         cookie,
                         rate,
                         cache_ttl,
-                        task.get("video_qualities"),
+                        task.get("quality_priority") or task.get("video_qualities"),
                         startfid=str(task.get("startfid") or "") if manual_key and _115_share_key(url) == manual_key else "",
                     )
                     candidates.extend(files)
@@ -5857,6 +5879,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
                 task.get("video_qualities"),
                 episode_counts,
                 media_type,
+                task.get("quality_priority") or "",
             )
             print(f"候选文件 {len(candidates)} 个，保存目录已有 {len(existing)} 个文件，准备补 {len(chosen)} 个")
             if not chosen:

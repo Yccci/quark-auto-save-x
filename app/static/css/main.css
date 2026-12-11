@@ -950,27 +950,14 @@ select.form-control.task-provider-select {
   background-size: 12px 12px !important;
 }
 
-.task-quality-options {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 16px;
-  min-height: 32px;
-}
-
-.task-quality-options .form-check {
-  margin: 0;
-  padding-left: 1.25rem;
-}
-
-.task-quality-options .form-check-input {
-  margin-top: 0.3rem;
-  cursor: pointer;
-}
-
-.task-quality-options .form-check-label {
-  font-weight: 500;
-  cursor: pointer;
+select.form-control.task-quality-select {
+  width: 100%;
+  max-width: 28rem;
+  padding-right: 1.8rem !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23404040' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M3 6l5 5 5-5'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 10px center !important;
+  background-size: 12px 12px !important;
 }
 
 .task-provider-badge {

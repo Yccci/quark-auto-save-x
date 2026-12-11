@@ -489,11 +489,26 @@ _QUALITY_PATTERNS = (
     ("4k", re.compile(r"(?i)(?:\b4k\b|2160p|\buhd\b)")),
     ("1080p", re.compile(r"(?i)1080[pi]|\bfhd\b")),
     ("720p", re.compile(r"(?i)\b720p\b")),
-    ("480p", re.compile(r"(?i)(?:\b480p\b|\b360p\b)")),
+    ("480p", re.compile(r"(?i)\b480p\b")),
+    ("360p", re.compile(r"(?i)\b360p\b")),
     ("hdr", re.compile(r"(?i)\bhdr(?:10)?\+?\b")),
     ("dv", re.compile(r"(?i)(?:\bdv\b|dovi|dolby\s*vision|杜比视界)")),
 )
-_RESOLUTION_RANK = {"8k": 5, "4k": 4, "1080p": 3, "720p": 2, "480p": 1}
+_QUALITY_PRIORITY_ORDERS = {
+    "ultra": [2160, 1080, 720, 480, 360],
+    "balanced": [1080, 720, 2160, 480, 360],
+    "fhd": [1080, 2160, 720, 480, 360],
+    "hd": [720, 1080, 2160, 480, 360],
+    "sd": [480, 720, 1080, 2160, 360],
+}
+_QUALITY_PRIORITY_ALIASES = {
+    "auto": "balanced",
+    "4k": "ultra",
+    "1080p": "fhd",
+    "720p": "hd",
+    "480p": "sd",
+}
+_SIDECAR_EXTS = (".srt", ".ass", ".ssa", ".sub", ".idx", ".sup", ".nfo", ".jpg", ".jpeg", ".png", ".webp", ".txt")
 
 
 def quality_tags(name: str) -> set:
@@ -501,11 +516,55 @@ def quality_tags(name: str) -> set:
     return {key for key, pattern in _QUALITY_PATTERNS if pattern.search(text)}
 
 
-def matches_selected_qualities(name: str, selected) -> bool:
-    chosen = {str(item or "").strip().lower() for item in (selected or []) if str(item or "").strip()}
-    if not chosen:
-        return True
-    return bool(quality_tags(name) & chosen)
+def normalize_quality_priority(value, legacy=None) -> str:
+    text = str(value or "").strip().lower()
+    if text in _QUALITY_PRIORITY_ORDERS:
+        return text
+    if text in _QUALITY_PRIORITY_ALIASES:
+        return _QUALITY_PRIORITY_ALIASES[text]
+    selected = []
+    if isinstance(legacy, (list, tuple, set)):
+        selected = [str(item or "").strip().lower() for item in legacy if str(item or "").strip()]
+    has = set(selected)
+    if has <= {"720p"} and has:
+        return "hd"
+    if has and has <= {"480p", "360p"}:
+        return "sd"
+    if "1080p" in has and "720p" in has and not (has & {"4k", "8k"}):
+        return "balanced"
+    if "1080p" in has and not (has & {"4k", "8k"}):
+        return "fhd"
+    return "ultra"
+
+
+def detect_resolution(name: str) -> int:
+    text = str(name or "")
+    if re.search(r"(?i)(?:\b8k\b|4320p)", text):
+        return 4320
+    if re.search(r"(?i)(?:\b4k\b|2160p|\buhd\b)", text):
+        return 2160
+    if re.search(r"(?i)1080[pi]|\bfhd\b", text):
+        return 1080
+    if re.search(r"(?i)\b720p\b", text):
+        return 720
+    if re.search(r"(?i)\b480p\b", text):
+        return 480
+    if re.search(r"(?i)\b360p\b", text):
+        return 360
+    return 0
+
+
+def resolution_preference(name: str, priority: str) -> int:
+    """数值越大越优先。8K 在超清优先里高于 4K，其他档位和 4K 放在同一档。"""
+    order = _QUALITY_PRIORITY_ORDERS.get(normalize_quality_priority(priority), _QUALITY_PRIORITY_ORDERS["ultra"])
+    resolution = detect_resolution(name)
+    if resolution >= 4320:
+        if order and order[0] == 2160:
+            return 13
+        resolution = 2160
+    if resolution <= 0 or resolution not in order:
+        return 0
+    return {0: 12, 1: 9, 2: 6, 3: 3, 4: 1}.get(order.index(resolution), 0)
 
 
 def episode_key(name: str) -> str:
@@ -632,6 +691,9 @@ def file_allowed_by_tmdb(name: str, counts, media_type: str = "", context: str =
 
 
 def file_identity(name: str) -> str:
+    lower = str(name or "").lower()
+    if lower.endswith(_SIDECAR_EXTS):
+        return "file:" + lower
     key = episode_key(name)
     if key:
         return "ep:" + key
@@ -648,11 +710,13 @@ def file_identity(name: str) -> str:
 def choose_files_to_receive(
     candidates: List[dict],
     existing_names: List[str],
-    qualities,
+    qualities=None,
     episode_counts=None,
     media_type: str = "",
+    quality_priority: str = "",
 ) -> List[dict]:
-    """同一集只留一份。相同分辨率留更大的文件，已有集和超出 TMDB 集数的文件跳过。"""
+    """同一集只留一份。按清晰度优先级排序，相同分辨率留更大的文件。"""
+    priority = normalize_quality_priority(quality_priority, qualities)
     existing = {file_identity(name) for name in (existing_names or []) if file_identity(name)}
     best = {}
     for item in candidates or []:
@@ -660,15 +724,12 @@ def choose_files_to_receive(
             continue
         name = str(item.get("file_name") or "")
         context = str(item.get("context_name") or "")
-        if not name or not matches_selected_qualities(name, qualities):
-            continue
-        if not file_allowed_by_tmdb(name, episode_counts, media_type, context):
+        if not name or not file_allowed_by_tmdb(name, episode_counts, media_type, context):
             continue
         identity = file_identity(name)
         if not identity or identity in existing:
             continue
-        tags = quality_tags(name)
-        rank = max((_RESOLUTION_RANK.get(tag, 0) for tag in tags), default=0)
+        rank = resolution_preference(name, priority)
         try:
             size = int(item.get("size") or 0)
         except (TypeError, ValueError):

@@ -1425,15 +1425,12 @@
                       </datalist>
                     </div>
                   </div>
-                  <div class="form-group row" title="只保存勾选了清晰度的文件。同一集只补一份，保存目录里已经有的集会跳过。都不勾选则不按清晰度过滤">
+                  <div class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件">
                     <label class="col-sm-2 col-form-label">清晰度</label>
                     <div class="col-sm-10">
-                      <div class="task-quality-options">
-                        <div class="form-check form-check-inline" v-for="item in videoQualityOptions" :key="'task-quality-' + index + '-' + item.id">
-                          <input class="form-check-input" type="checkbox" :id="'task-quality-' + index + '-' + item.id" :checked="taskHasQuality(task, item.id)" @change="toggleTaskQuality(task, item.id)">
-                          <label class="form-check-label" :for="'task-quality-' + index + '-' + item.id">{{ item.label }}</label>
-                        </div>
-                      </div>
+                      <select class="form-control task-quality-select" :value="qualityPriorityOf(task)" @change="setQualityPriority(task, $event.target.value)">
+                        <option v-for="item in qualityPriorityOptions" :key="'task-priority-' + index + '-' + item.id" :value="item.id">{{ item.label }}</option>
+                      </select>
                     </div>
                   </div>
                   
@@ -3048,15 +3045,12 @@
                   </datalist>
                 </div>
               </div>
-              <div class="form-group row" title="只保存勾选了清晰度的文件。同一集只补一份，保存目录里已经有的集会跳过。都不勾选则不按清晰度过滤">
+              <div class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件">
                 <label class="col-sm-2 col-form-label">清晰度</label>
                 <div class="col-sm-10">
-                  <div class="task-quality-options">
-                    <div class="form-check form-check-inline" v-for="item in videoQualityOptions" :key="'create-quality-' + item.id">
-                      <input class="form-check-input" type="checkbox" :id="'create-quality-' + item.id" :checked="taskHasQuality(createTask.taskData, item.id)" @change="toggleTaskQuality(createTask.taskData, item.id)">
-                      <label class="form-check-label" :for="'create-quality-' + item.id">{{ item.label }}</label>
-                    </div>
-                  </div>
+                  <select class="form-control task-quality-select" :value="qualityPriorityOf(createTask.taskData)" @change="setQualityPriority(createTask.taskData, $event.target.value)">
+                    <option v-for="item in qualityPriorityOptions" :key="'create-priority-' + item.id" :value="item.id">{{ item.label }}</option>
+                  </select>
                 </div>
               </div>
 
@@ -3504,18 +3498,16 @@
           use_episode_naming: false,
           use_tmdb_naming: true,
           provider: "quark",
-          video_qualities: [],
+          quality_priority: "ultra",
           execution_mode: null, // 将在openCreateTaskModal中设置为formData.execution_mode
           auto_extract_archive: "" // 空字符串表示继承全局设置
         },
-        videoQualityOptions: [
-          { id: "8k", label: "8K" },
-          { id: "4k", label: "4K" },
-          { id: "1080p", label: "1080P" },
-          { id: "720p", label: "720P" },
-          { id: "480p", label: "480P" },
-          { id: "hdr", label: "HDR" },
-          { id: "dv", label: "杜比视界" }
+        qualityPriorityOptions: [
+          { id: "ultra", label: "超清优先（4K > 1080P > 720P）" },
+          { id: "balanced", label: "均衡（1080P > 720P > 4K > 480P）" },
+          { id: "fhd", label: "高清优先（1080P > 4K > 720P）" },
+          { id: "hd", label: "流畅优先（720P > 1080P > 4K）" },
+          { id: "sd", label: "小体积优先（480P > 720P > 1080P）" }
         ],
         run_log: "",
         runtimeLogs: [],
@@ -3975,7 +3967,7 @@
             startfid: "",
             shareurl_ban: null,
             provider: "quark",
-            video_qualities: []
+            quality_priority: "ultra"
           }
         }
       },
@@ -9868,7 +9860,6 @@
           if (!this.formData.tasklist) 
             this.formData.tasklist = [];
           let newTask = { ...this.newTask };
-          newTask.video_qualities = [];
 
           if (this.formData.tasklist.length > 0) {
             const lastTask = this.getLastTaskByCurrentFilter();
@@ -10761,15 +10752,23 @@
         changeTaskname(index, task) {
           this.syncSavePathWithTaskname(index, task);
         },
-        taskHasQuality(task, id) {
-          return Array.isArray(task && task.video_qualities) && task.video_qualities.indexOf(id) >= 0;
+        qualityPriorityOf(task) {
+          const value = String((task && task.quality_priority) || '').trim().toLowerCase();
+          if (this.qualityPriorityOptions.some(item => item.id === value)) return value;
+          const selected = Array.isArray(task && task.video_qualities)
+            ? task.video_qualities.map(item => String(item || '').trim().toLowerCase()).filter(Boolean)
+            : [];
+          const has = id => selected.indexOf(id) >= 0;
+          if (selected.length && !has('1080p') && !has('4k') && !has('8k') && has('720p')) return 'hd';
+          if (selected.length && !has('720p') && !has('1080p') && !has('4k') && !has('8k') && (has('480p') || has('360p'))) return 'sd';
+          if (has('1080p') && has('720p') && !has('4k') && !has('8k')) return 'balanced';
+          if (has('1080p') && !has('4k') && !has('8k')) return 'fhd';
+          return 'ultra';
         },
-        toggleTaskQuality(task, id) {
+        setQualityPriority(task, value) {
           if (!task) return;
-          if (!Array.isArray(task.video_qualities)) this.$set(task, 'video_qualities', []);
-          const qualityIndex = task.video_qualities.indexOf(id);
-          if (qualityIndex >= 0) task.video_qualities.splice(qualityIndex, 1);
-          else task.video_qualities.push(id);
+          const priority = this.qualityPriorityOf({ quality_priority: value });
+          this.$set(task, 'quality_priority', priority);
         },
 
         // 从列表移除任务并保存；删除后重拍分享快照，避免索引错位导致 shareurl_subscribed_since 被误刷新
@@ -17585,7 +17584,6 @@
             this.resetCreateTaskShareAuthorState();
             // 使用 newTask 的完整结构初始化，再由智能填充覆盖
             this.createTask.taskData = { ...this.newTask };
-            this.createTask.taskData.video_qualities = [];
             // 应用系统配置的执行周期默认选项
             this.createTask.taskData.execution_mode = this.formData.execution_mode || 'manual';
 
@@ -17621,7 +17619,6 @@
             
             // 重置任务数据为默认值，使用 newTask 的完整结构
             this.createTask.taskData = { ...this.newTask };
-            this.createTask.taskData.video_qualities = [];
             this.createTask.taskData.execution_mode = this.formData.execution_mode || 'manual';
             let lastTask = null;
             if (this.formData.tasklist && this.formData.tasklist.length > 0) {
@@ -17869,7 +17866,6 @@
           this.createTask.editTaskIndex = null;
           // 重置任务数据，使用 newTask 的完整结构
           this.createTask.taskData = { ...this.newTask };
-          this.createTask.taskData.video_qualities = [];
         },
         async confirmCreateTask() {
           // 确认创建任务
