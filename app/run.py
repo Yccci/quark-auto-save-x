@@ -5731,11 +5731,16 @@ def get_task_latest_info():
                     if 0 < timestamp < 4102444800:  # 从1970年到2100年的合理时间戳范围
                         # 格式化为月-日格式（用于显示）和完整日期（用于今日判断）
                         date_obj = datetime.fromtimestamp(timestamp)
-                        formatted_date = date_obj.strftime("%m-%d")
+                        if date_obj.year == datetime.now().year:
+                            formatted_date = date_obj.strftime("%m-%d %H:%M")
+                        else:
+                            formatted_date = date_obj.strftime("%Y-%m-%d %H:%M")
                         full_date = date_obj.strftime("%Y-%m-%d")
+                        ts_ms = int(timestamp * 1000) if timestamp < 10000000000 else int(timestamp)
                         task_latest_records[task_name] = {
-                            "display": formatted_date,  # 显示用的 MM-DD 格式
-                            "full": full_date          # 比较用的 YYYY-MM-DD 格式
+                            "display": formatted_date,  # 最近一次命中时间
+                            "full": full_date,          # 比较用的 YYYY-MM-DD 格式
+                            "ts": ts_ms,
                         }
                 except (ValueError, TypeError, OverflowError):
                     pass  # 忽略无效的时间戳

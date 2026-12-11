@@ -4732,7 +4732,7 @@ table.selectable-records .expand-button:hover {
   }
 }
 
-/* 任务最近更新日期样式 */
+/* 任务最近一次命中时间 */
 .task-latest-date {
   color: var(--dark-text-color);
   font-size: 0.95rem;
@@ -7239,6 +7239,12 @@ body .selectable-files tr.selected-file:has([style*="white-space: normal"]) .fil
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: default; /* 不可操作的类型/集数信息使用普通指针 */
+}
+
+.discovery-genre.tasklist-hit-line {
+  overflow: visible;
+  text-overflow: unset;
+  white-space: normal;
 }
 
 .genre-slash {

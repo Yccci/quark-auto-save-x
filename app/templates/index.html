@@ -1363,11 +1363,6 @@
                               :class="{'hover-only': formData.button_display.season_counts === 'hover'}"
                               v-html="' · ' + formatSeasonCounts(getTaskSeasonCounts(task.taskname))">
                         </span>
-                        <span v-else-if="key==='latest_update_date' && formData.button_display.latest_update_date !== 'disabled' && taskLatestRecords[task.taskname]"
-                              class="task-latest-date"
-                              :class="{'hover-only': formData.button_display.latest_update_date === 'hover'}">
-                           · {{ getTaskLatestRecordDisplay(task.taskname) }}
-                        </span>
                         <span v-else-if="key==='task_progress' && formData.button_display.task_progress !== 'disabled' && getTaskProgress(task.taskname) !== null"
                               class="task-progress"
                               :class="{'hover-only': formData.button_display.task_progress === 'hover'}">
@@ -1383,6 +1378,12 @@
                             class="task-today-indicator"
                             :class="getTodayIndicatorClass()">
                         <i class="bi bi-stars"></i>
+                      </span>
+                      <span v-if="(!formData.button_display || formData.button_display.latest_update_date !== 'disabled') && taskLatestRecords[task.taskname]"
+                            class="task-latest-date"
+                            :class="{'hover-only': formData.button_display && formData.button_display.latest_update_date === 'hover'}"
+                            title="最近一次命中时间">
+                         · {{ getTaskLatestRecordDisplay(task.taskname) }}
                       </span>
                     </div>
                   </div>
@@ -1648,16 +1649,17 @@
                         <i class="bi bi-stars"></i>
                       </span>
                     </div>
-                    <div class="discovery-genre"
-                         :title="(getCalendarTaskByName(task.taskname) && getCalendarTaskByName(task.taskname).matched_show_name && getCalendarTaskByName(task.taskname).season_counts)
-                           ? ('已转存' + getTaskTransferredCount(getCalendarTaskByName(task.taskname)) + '集 / 已播出' + getTaskAiredCount(getCalendarTaskByName(task.taskname)) + '集 / 节目共' + getTaskTotalCount(getCalendarTaskByName(task.taskname)) + '集')
-                           : ''">
+                    <div class="discovery-genre tasklist-hit-line"
+                         :title="getTasklistPosterSubtitleTitle(task)">
                       <template v-if="getCalendarTaskByName(task.taskname) && getCalendarTaskByName(task.taskname).matched_show_name && getCalendarTaskByName(task.taskname).season_counts">
                         <span v-html="`${getTaskTransferredCount(getCalendarTaskByName(task.taskname))} <span class='count-slash'>/</span> ${getTaskAiredCount(getCalendarTaskByName(task.taskname))} <span class='count-slash'>/</span> ${getTaskTotalCount(getCalendarTaskByName(task.taskname))}`"></span>
                       </template>
-                      <template v-else>
+                      <template v-else-if="!taskLatestRecords[task.taskname]">
                         暂无数据
                       </template>
+                      <span v-if="taskLatestRecords[task.taskname]" title="最近一次命中时间">
+                        <template v-if="getCalendarTaskByName(task.taskname) && getCalendarTaskByName(task.taskname).matched_show_name && getCalendarTaskByName(task.taskname).season_counts"> · </template>{{ getTaskLatestRecordDisplay(task.taskname) }}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -5222,6 +5224,19 @@
             return `#${num} ${name}${status ? ' · ' + status : ''}`;
           } catch (e) { return ''; }
         },
+        getTasklistPosterSubtitleTitle(task) {
+          try {
+            const name = task && task.taskname ? task.taskname : '';
+            const cal = this.getCalendarTaskByName(name);
+            const parts = [];
+            if (cal && cal.matched_show_name && cal.season_counts) {
+              parts.push('已转存' + this.getTaskTransferredCount(cal) + '集 / 已播出' + this.getTaskAiredCount(cal) + '集 / 节目共' + this.getTaskTotalCount(cal) + '集');
+            }
+            const hit = this.getTaskLatestRecordDisplay(name);
+            if (hit) parts.push('最近一次命中时间 ' + hit);
+            return parts.join('，');
+          } catch (e) { return ''; }
+        },
         // 切换任务列表视图模式并持久化
         toggleTasklistViewMode() {
           try {
@@ -5468,8 +5483,8 @@
                 // 按任务最近转存时间排序
                 const aRecord = this.taskLatestRecords[a.t.taskname];
                 const bRecord = this.taskLatestRecords[b.t.taskname];
-                const aTime = aRecord && aRecord.full ? new Date(aRecord.full).getTime() : 0;
-                const bTime = bRecord && bRecord.full ? new Date(bRecord.full).getTime() : 0;
+                const aTime = aRecord ? (aRecord.ts || (aRecord.full ? new Date(aRecord.full).getTime() : 0)) : 0;
+                const bTime = bRecord ? (bRecord.ts || (bRecord.full ? new Date(bRecord.full).getTime() : 0)) : 0;
                 cmp = aTime - bTime;
               } else if (by === 'subscribe_duration') {
                 // 按连续订阅时长排序（与悬停「已订阅 x 天」一致，基于 shareurl_subscribed_since）
@@ -5648,7 +5663,7 @@
             delete_task: '删除此任务',
             latest_transfer_file: '最近转存文件',
             season_counts: '集数信息统计',
-            latest_update_date: '最近更新日期',
+            latest_update_date: '最近一次命中时间',
             task_progress: '当前任务进度',
             show_status: '电视节目状态',
             today_update_indicator: '当日更新标识'
@@ -5667,7 +5682,7 @@
             // 信息类
             latest_transfer_file: '任务最近一次成功转存的文件名（剧集编号），需该任务有过成功转存记录才会显示',
             season_counts: '已转存集数/已播出集数/节目总集数，依赖TMDB匹配的元数据，仅在配置了TMDB API且任务成功匹配到条目时显示',
-            latest_update_date: '任务最近一次成功转存的日期，需该任务有过成功转存记录才会显示',
+            latest_update_date: '任务最近一次成功转存的时间，显示在任务名称最后。夸克转存、115转存和跨盘补源都会记入，没有记录时不显示',
             task_progress: '已转存集数占已播出集数的百分比，依赖TMDB匹配的元数据，仅在配置了TMDB API且任务成功匹配到条目时显示',
             show_status: '电视节目的完播状态（如：本季终/已完结/已取消），依赖TMDB匹配的元数据，仅在配置了TMDB API、任务成功匹配到条目且节目已完播时显示',
             today_update_indicator: '任务在当日产生转存记录后，将显示当日更新标识'
