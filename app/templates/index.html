@@ -1906,7 +1906,9 @@
                       <input type="checkbox" v-model="fileManager.include_folders">&nbsp;含文件夹
                     </div>
                   </div>
-                  <button v-if="fileManager.use_tmdb_naming" type="button" class="btn btn-outline-secondary file-manager-tmdb-bind" @click="openFileManagerTmdbBind" :title="fileManager.tmdb_id ? ('已绑定 ' + (fileManager.tmdb_title || '')) : '绑定 TMDB 后再预览重命名'">{{ fileManager.tmdb_id ? '已绑定' : '绑定' }}</button>
+                  <button v-if="fileManager.use_tmdb_naming" type="button" class="btn btn-outline-primary batch-rename-btn file-manager-tmdb-bind" :class="{'file-manager-tmdb-bound': fileManager.tmdb_id}" @click="openFileManagerTmdbBind" :title="fileManager.tmdb_id ? ('已绑定 ' + (fileManager.tmdb_title || '')) : '绑定 TMDB'">
+                    <img src="./static/images/TMDB.svg" class="tmdb-icon" alt="TMDB">
+                  </button>
                   <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="previewAndRename" title="预览并执行重命名">
                     <i class="bi bi-pencil"></i>
                   </button>
@@ -1941,7 +1943,9 @@
                     <span class="input-group-text file-folder-rounded">
                       <input type="checkbox" v-model="fileManager.include_folders">&nbsp;含文件夹
                     </span>
-                    <button v-if="fileManager.use_tmdb_naming" type="button" class="btn btn-outline-secondary file-manager-tmdb-bind" @click="openFileManagerTmdbBind" :title="fileManager.tmdb_id ? ('已绑定 ' + (fileManager.tmdb_title || '')) : '绑定 TMDB 后再预览重命名'">{{ fileManager.tmdb_id ? '已绑定' : '绑定' }}</button>
+                    <button v-if="fileManager.use_tmdb_naming" type="button" class="btn btn-outline-primary batch-rename-btn file-manager-tmdb-bind" :class="{'file-manager-tmdb-bound': fileManager.tmdb_id}" @click="openFileManagerTmdbBind" :title="fileManager.tmdb_id ? ('已绑定 ' + (fileManager.tmdb_title || '')) : '绑定 TMDB'">
+                      <img src="./static/images/TMDB.svg" class="tmdb-icon" alt="TMDB">
+                    </button>
                     <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="previewAndRename" title="预览并执行重命名">
                       <i class="bi bi-pencil"></i>
                     </button>
