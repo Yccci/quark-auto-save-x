@@ -29,6 +29,13 @@ def weekday_number(value):
         return None
 
 
+def air_weekdays_for_binding(status, air_dates):
+    """绑定 TMDB 后要勾选的星期。已完结返回空列表，推算不出时返回 None。"""
+    if is_show_ended(status):
+        return []
+    return infer_weekdays_from_dates(air_dates)
+
+
 def infer_weekdays_from_dates(dates):
     """根据播出日期推算要勾选的星期。
 
@@ -63,9 +70,11 @@ def _past_enddate(task, today):
 def _manual_weekdays_allow(task, today):
     if _past_enddate(task, today):
         return False
-    runweek = task.get("runweek") if isinstance(task, dict) else None
-    if not runweek:
+    if not isinstance(task, dict) or "runweek" not in task or task.get("runweek") is None:
         return True
+    runweek = task.get("runweek")
+    if isinstance(runweek, (list, tuple)) and len(runweek) == 0:
+        return False
     try:
         days = [int(day) for day in runweek]
     except (TypeError, ValueError):

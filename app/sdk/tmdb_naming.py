@@ -205,6 +205,51 @@ def search_tmdb_candidates(config: Optional[dict], query: str, media_type: str =
     return items, ""
 
 
+def _recent_season_air_dates(service, tmdb_id, details):
+    numbers = []
+    for season in (details or {}).get("seasons") or []:
+        if not isinstance(season, dict):
+            continue
+        try:
+            number = int(season.get("season_number") or 0)
+        except (TypeError, ValueError):
+            continue
+        if number > 0:
+            numbers.append(number)
+    numbers.sort(reverse=True)
+    for number in numbers[:3]:
+        try:
+            episodes = service.get_tv_show_episode_air_dates(tmdb_id, number) or []
+        except Exception:
+            episodes = []
+        dated = [ep for ep in episodes if isinstance(ep, dict) and ep.get("air_date")]
+        if not dated:
+            continue
+        dated.sort(key=lambda ep: int(ep.get("episode_number") or 0))
+        return [ep.get("air_date") for ep in dated[-8:]]
+    return []
+
+
+def _binding_schedule(service, tmdb_id, kind, details):
+    from app.sdk.air_schedule import air_weekdays_for_binding, is_show_ended
+
+    raw = str((details or {}).get("status") or "")
+    mapped = raw
+    try:
+        mapped = service.map_show_status_cn(raw) or raw
+    except Exception:
+        mapped = raw
+    ended = is_show_ended(raw) or is_show_ended(mapped)
+    if kind != "tv":
+        return {"show_status": mapped or raw, "show_ended": ended, "air_weekdays": [] if ended else None}
+    dates = [] if ended else _recent_season_air_dates(service, tmdb_id, details)
+    return {
+        "show_status": mapped or raw,
+        "show_ended": ended,
+        "air_weekdays": air_weekdays_for_binding(mapped or raw, dates),
+    }
+
+
 def get_tmdb_binding(config: Optional[dict], tmdb_id: int, media_type: str) -> Tuple[Optional[dict], str]:
     reason = unavailable_reason(config)
     if reason:
@@ -242,6 +287,7 @@ def get_tmdb_binding(config: Optional[dict], tmdb_id: int, media_type: str) -> T
     title = sanitize_media_name(title)
     if not title:
         return None, "未读取到 TMDB 标题"
+    schedule = _binding_schedule(service, tmdb_id, kind, details)
     return {
         "tmdb_id": tmdb_id,
         "tmdb_media_type": kind,
@@ -252,6 +298,9 @@ def get_tmdb_binding(config: Optional[dict], tmdb_id: int, media_type: str) -> T
         "tmdb_episode_counts": counts,
         "poster_url": _poster_url(details.get("poster_path") or ""),
         "overview": details.get("overview") or "",
+        "show_status": schedule.get("show_status") or "",
+        "show_ended": bool(schedule.get("show_ended")),
+        "air_weekdays": schedule.get("air_weekdays"),
     }, ""
 
 

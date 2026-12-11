@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
 
-from app.sdk.air_schedule import decide_auto_schedule, infer_weekdays_from_dates, is_show_ended
+from app.sdk.air_schedule import air_weekdays_for_binding, decide_auto_schedule, infer_weekdays_from_dates, is_show_ended
 
 
 class AirScheduleTests(unittest.TestCase):
@@ -51,6 +51,16 @@ class AirScheduleTests(unittest.TestCase):
         self.assertFalse(decision["run"])
         self.assertTrue(decision["ended"])
         self.assertEqual(decision["reason"], "节目已完结，跳过")
+
+    def test_binding_weekdays_clear_when_ended(self):
+        self.assertEqual(air_weekdays_for_binding("已完结", ["2026-12-07", "2026-12-14"]), [])
+        self.assertEqual(air_weekdays_for_binding("Ended", ["2026-12-07"]), [])
+        self.assertEqual(air_weekdays_for_binding("Returning Series", ["2026-12-07", "2026-12-09"]), [1, 3])
+        self.assertIsNone(air_weekdays_for_binding("Returning Series", []))
+
+    def test_empty_runweek_does_not_run(self):
+        decision = decide_auto_schedule({"runweek": []}, date(2026, 12, 7), "", None)
+        self.assertFalse(decision["run"])
 
     def test_without_air_dates_keeps_selected_weekdays(self):
         task = {"runweek": [1]}

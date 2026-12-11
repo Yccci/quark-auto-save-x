@@ -3371,10 +3371,10 @@
           episode_naming: "",
           use_episode_naming: false,
           use_tmdb_naming: true,
-          provider: "quark",
+          provider: "115",
           quality_priority: "ultra",
           cross_fill: false,
-          execution_mode: null, // 将在openCreateTaskModal中设置为formData.execution_mode
+          execution_mode: "auto",
           auto_extract_archive: "" // 空字符串表示继承全局设置
         },
         qualityPriorityOptions: [
@@ -3851,11 +3851,12 @@
             use_sequence_naming: false,
             episode_naming: "",
             use_episode_naming: false,
-          use_tmdb_naming: false,
+          use_tmdb_naming: true,
             update_subdir: "",
             startfid: "",
             shareurl_ban: null,
-            provider: "quark",
+            provider: "115",
+            execution_mode: "auto",
             quality_priority: "ultra",
             cross_fill: false
           }
@@ -9881,12 +9882,11 @@
             const lastTask = this.getLastTaskByCurrentFilter();
             if (lastTask) {
               newTask.savepath = lastTask.savepath || "";
-              newTask.provider = lastTask.provider === '115' ? '115' : 'quark';
             }
-            this.applyDefaultTaskNaming(newTask, lastTask);
-          } else {
-            this.applyDefaultTaskNaming(newTask, null);
           }
+          newTask.provider = '115';
+          newTask.execution_mode = 'auto';
+          this.applyDefaultTaskNaming(newTask);
 
           // 根据当前视图筛选条件设置新任务的内容类型
           if (this.tasklist && this.tasklist.selectedType && this.tasklist.selectedType !== 'all') {
@@ -11847,6 +11847,11 @@
         applyAutoRunweek(task) {
           const mode = (task && (task.execution_mode || (this.formData && this.formData.execution_mode))) || 'auto';
           if (!task || mode !== 'auto') return;
+          const calendarTask = this.getCalendarTaskByName(task.taskname || task.task_name);
+          if (calendarTask && this.getTaskShowStatus(calendarTask) === '已完结') {
+            if ((task.runweek || []).length) this.$set(task, 'runweek', []);
+            return;
+          }
           const days = this.inferTaskAirWeekdays(task);
           if (!days || !days.length) return;
           const current = (task.runweek || []).map(Number).slice().sort((a, b) => a - b).join(',');
@@ -13151,22 +13156,8 @@
           const quoted = provider === '115' ? '"115.com"' : '"pan.quark.cn/s"';
           return `https://www.google.com/search?q=${encodeURIComponent(quoted + ' ' + name)}`;
         },
-        applyDefaultTaskNaming(task, lastTask) {
+        applyDefaultTaskNaming(task) {
           if (!task) return;
-          if (lastTask && (lastTask.use_sequence_naming || lastTask.use_episode_naming || lastTask.use_tmdb_naming)) {
-            task.use_sequence_naming = !!lastTask.use_sequence_naming;
-            task.use_episode_naming = !!lastTask.use_episode_naming;
-            task.use_tmdb_naming = !!lastTask.use_tmdb_naming && !lastTask.use_sequence_naming && !lastTask.use_episode_naming;
-            task.sequence_naming = lastTask.sequence_naming || '';
-            task.episode_naming = lastTask.episode_naming || '';
-            task.pattern = lastTask.pattern || '';
-            task.replace = lastTask.replace || '';
-            if (task.use_tmdb_naming) {
-              task.pattern = '';
-              task.replace = '';
-            }
-            return;
-          }
           task.use_sequence_naming = false;
           task.use_episode_naming = false;
           task.use_tmdb_naming = true;
@@ -13389,6 +13380,13 @@
           task.savepath = built || (folder ? `/${folder}` : task.savepath);
           if (preset && preset.keyword) this.rememberSavePathPreset(task, preset.keyword);
           this.setNamingMode(task, 'tmdb');
+          this.applyBindingAirWeekdays(task, binding);
+        },
+        applyBindingAirWeekdays(task, binding) {
+          if (!task || task === this.fileManager || !binding) return;
+          if (!task.execution_mode) this.$set(task, 'execution_mode', 'auto');
+          if (!Array.isArray(binding.air_weekdays)) return;
+          this.$set(task, 'runweek', binding.air_weekdays.map(day => Number(day)).filter(day => day >= 1 && day <= 7));
         },
         namingModeOf(task) {
           if (!task) return 'regex';
@@ -17748,8 +17746,9 @@
             this.resetCreateTaskShareAuthorState();
             // 使用 newTask 的完整结构初始化，再由智能填充覆盖
             this.createTask.taskData = { ...this.newTask };
-            // 应用系统配置的执行周期默认选项
-            this.createTask.taskData.execution_mode = this.formData.execution_mode || 'auto';
+            this.createTask.taskData.provider = '115';
+            this.createTask.taskData.execution_mode = 'auto';
+            this.applyDefaultTaskNaming(this.createTask.taskData);
 
             // 存储影视作品数据，并提取年份信息
             const movieData = { ...item };
@@ -17783,16 +17782,16 @@
             
             // 重置任务数据为默认值，使用 newTask 的完整结构
             this.createTask.taskData = { ...this.newTask };
-            this.createTask.taskData.execution_mode = this.formData.execution_mode || 'auto';
+            this.createTask.taskData.provider = '115';
+            this.createTask.taskData.execution_mode = 'auto';
             let lastTask = null;
             if (this.formData.tasklist && this.formData.tasklist.length > 0) {
               lastTask = this.getLastTaskByCurrentFilter();
               if (lastTask) {
                 this.createTask.taskData.savepath = lastTask.savepath || "";
-                this.createTask.taskData.provider = lastTask.provider === '115' ? '115' : 'quark';
               }
             }
-            this.applyDefaultTaskNaming(this.createTask.taskData, lastTask);
+            this.applyDefaultTaskNaming(this.createTask.taskData);
 
             // 根据当前视图筛选条件设置新任务的内容类型（与 addTask 保持一致）
             if (this.tasklist && this.tasklist.selectedType && this.tasklist.selectedType !== 'all') {
@@ -17982,9 +17981,11 @@
           this.createTask.taskData.savepath = preset ? this.buildSavePathFromPreset(preset, title) : "";
           this.createTask.taskData.pattern = "";
           this.createTask.taskData.replace = "";
+          this.createTask.taskData.provider = '115';
+          this.createTask.taskData.execution_mode = 'auto';
           this.createTask.taskData.use_sequence_naming = false;
           this.createTask.taskData.use_episode_naming = false;
-          this.createTask.taskData.use_tmdb_naming = false;
+          this.createTask.taskData.use_tmdb_naming = true;
           this.createTask.taskData.sequence_naming = "";
           this.createTask.taskData.episode_naming = "";
           this.createTask.taskData.shareurl = "";

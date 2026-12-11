@@ -5701,9 +5701,10 @@ def _task_in_schedule(task, ignore_execution_rules=False):
                 return False, "任务不在执行周期内，跳过"
         except Exception:
             pass
-    runweek = task.get("runweek")
-    if runweek and (datetime.today().weekday() + 1) not in runweek:
-        return False, "任务不在执行周期内，跳过"
+    if "runweek" in task and task.get("runweek") is not None:
+        runweek = task.get("runweek") or []
+        if (datetime.today().weekday() + 1) not in runweek:
+            return False, "任务不在执行周期内，跳过"
     return True, ""
 
 
