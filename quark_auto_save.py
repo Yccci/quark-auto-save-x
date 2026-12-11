@@ -6002,7 +6002,236 @@ def _quality_text(task):
     return _QUALITY_PRIORITY_LABELS.get(priority, priority)
 
 
-def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
+def _cross_fill_transit_path(taskname):
+    cleaned = re.sub(r'[\\/:*?"<>|]+', " ", str(taskname or "")).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)[:80].strip() or "未命名"
+    return f"/云下载/跨盘中转/{cleaned}"
+
+
+def _quark_dir_fid(account, path):
+    found = account.get_fids([path]) or []
+    if found and found[0].get("fid"):
+        return found[0]["fid"]
+    created = account.mkdir(path)
+    data = created.get("data") if isinstance(created, dict) else {}
+    fid = str((data or {}).get("fid") or "")
+    if fid:
+        return fid
+    found = account.get_fids([path]) or []
+    if found and found[0].get("fid"):
+        return found[0]["fid"]
+    message = created.get("message") if isinstance(created, dict) else ""
+    raise RuntimeError(message or "创建夸克中转目录失败")
+
+
+def _match_transit_file(listing, name, size):
+    matches = [
+        item for item in listing or []
+        if isinstance(item, dict) and not item.get("dir") and item.get("file_name") == name
+    ]
+    if not matches:
+        return None
+    if size:
+        sized = [item for item in matches if int(item.get("size") or 0) == int(size)]
+        if sized:
+            return sized[-1]
+    return matches[-1]
+
+
+def _materialize_quark_transit(account, taskname, chosen):
+    folder_fid = _quark_dir_fid(account, _cross_fill_transit_path(taskname))
+    grouped = {}
+    order = []
+    for item in chosen or []:
+        key = (str(item.get("pwd_id") or ""), str(item.get("stoken") or ""))
+        if not item.get("fid") or not key[0]:
+            continue
+        if key not in grouped:
+            grouped[key] = []
+            order.append(key)
+        grouped[key].append(item)
+    for key in order:
+        items = grouped[key]
+        result = account.save_file(
+            [item.get("fid") for item in items],
+            [item.get("share_fid_token") or "" for item in items],
+            folder_fid,
+            key[0],
+            key[1],
+        )
+        code = result.get("code") if isinstance(result, dict) else -1
+        if code == 0:
+            task_id = ((result.get("data") or {}).get("task_id"))
+            if task_id:
+                account.query_task(task_id, quiet=True)
+        elif code not in (41017,):
+            message = result.get("message") if isinstance(result, dict) else ""
+            raise RuntimeError(message or "夸克转存到中转目录失败")
+    listing = []
+    for _ in range(3):
+        time.sleep(1)
+        listing = account.ls_dir(folder_fid)
+        if not isinstance(listing, list):
+            listing = []
+        if all(_match_transit_file(listing, item.get("file_name"), item.get("size")) for item in chosen):
+            break
+    saved = []
+    for item in chosen or []:
+        matched = _match_transit_file(listing, item.get("file_name"), item.get("size"))
+        saved.append({
+            "file_name": item.get("file_name") or "",
+            "size": int((matched or item).get("size") or item.get("size") or 0),
+            "quark_fid": str((matched or {}).get("fid") or ""),
+        })
+    return saved
+
+
+def _run_task_cross_fill(task, cookie, rate, quark_account):
+    try:
+        from app.sdk.cross_fill import (
+            cross_fill_settings,
+            execute_job,
+            get_store,
+            limit_cross_fill_files,
+            new_job,
+            run_batch,
+            task_wants_cross_fill,
+        )
+        from app.sdk.pan115_share import (
+            choose_files_to_receive,
+            ensure_115_save_dir,
+            file_allowed_by_tmdb,
+            list_115_own_filenames,
+        )
+        from app.sdk.pan115_upload import UploadRateLimited
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app.sdk.cross_fill import (
+            cross_fill_settings,
+            execute_job,
+            get_store,
+            limit_cross_fill_files,
+            new_job,
+            run_batch,
+            task_wants_cross_fill,
+        )
+        from app.sdk.pan115_share import (
+            choose_files_to_receive,
+            ensure_115_save_dir,
+            file_allowed_by_tmdb,
+            list_115_own_filenames,
+        )
+        from app.sdk.pan115_upload import UploadRateLimited
+    if not task_wants_cross_fill(task):
+        return
+    settings = cross_fill_settings(CONFIG_DATA)
+    store = get_store()
+    if store.paused():
+        remain = max(0, int(store.pause_until() - time.time()))
+        print(f"跨盘补源暂停中，约 {remain} 秒后再试")
+        return
+    if quark_account is None:
+        print("未配置可用的夸克账号，跳过跨盘补源")
+        add_notify(f"《{task.get('taskname')}》未配置可用的夸克账号，跨盘补源已跳过\n")
+        return
+    print("跨盘补源: 从夸克补到 115")
+    try:
+        searched = _search_share_urls(task.get("taskname"), "quark")
+        urls = _pick_share_urls([], searched, _is_quark_share_url, _quark_share_key)
+        if not urls:
+            print("跨盘补源：没有找到夸克分享")
+            return
+        print(f"跨盘补源候选分享 {len(urls)} 个")
+        candidates = []
+        for url in urls:
+            try:
+                files = _collect_quark_share_files(
+                    quark_account,
+                    url,
+                    task.get("quality_priority") or task.get("video_qualities"),
+                )
+                candidates.extend(files)
+                print(f"读取夸克分享 {_quark_share_key(url)}：{len(files)} 个文件")
+            except Exception as exc:
+                print(f"读取夸克分享失败 {_quark_share_key(url)}: {exc}")
+        if task.get("filterwords"):
+            candidates = advanced_filter_files(candidates, task.get("filterwords"))
+        episode_counts, media_type = _tmdb_episode_bounds(task)
+        if episode_counts is not None:
+            candidates = [
+                item for item in candidates
+                if item.get("dir") or file_allowed_by_tmdb(
+                    item.get("file_name") or "",
+                    episode_counts,
+                    media_type,
+                    item.get("context_name") or "",
+                )
+            ]
+        dest_cid = ensure_115_save_dir(cookie, task.get("savepath") or "", rate)
+        existing = list_115_own_filenames(cookie, dest_cid, rate)
+        chosen = choose_files_to_receive(
+            candidates,
+            existing,
+            task.get("video_qualities"),
+            episode_counts,
+            media_type,
+            task.get("quality_priority") or "",
+        )
+        chosen = limit_cross_fill_files(chosen, settings["max_files"])
+        if not chosen:
+            print("跨盘补源：夸克没有可补的缺集")
+            return
+        print(f"跨盘补源：准备补 {len(chosen)} 个文件，一次只传一个")
+        saved = _materialize_quark_transit(quark_account, task.get("taskname"), chosen)
+        jobs = []
+        for item in saved:
+            job = new_job(
+                task.get("taskname"),
+                item.get("file_name"),
+                item.get("size"),
+                item.get("quark_fid"),
+                dest_cid,
+                task.get("savepath") or "",
+            )
+            if not item.get("quark_fid"):
+                job["status"] = "failed"
+                job["message"] = "夸克中转目录里没有找到这个文件"
+            store.upsert(job)
+            if item.get("quark_fid"):
+                jobs.append(job)
+
+        def runner(job):
+            execute_job(job, quark_account, cookie, settings, store)
+            latest = store.get(job.get("id")) or {}
+            print(f"跨盘补源 {latest.get('file_name')}: {latest.get('message')}")
+
+        run_batch(jobs, runner, store, settings["file_interval_seconds"])
+        if store.paused():
+            print("115 上传被限流，后续跨盘补源已暂停")
+            add_notify(f"《{task.get('taskname')}》115 上传被限流，跨盘补源已暂停\n")
+        done = 0
+        failed = len([item for item in saved if not item.get("quark_fid")])
+        for job in jobs:
+            item = store.get(job.get("id")) or {}
+            if item.get("status") == "done":
+                done += 1
+            elif item.get("status") in ("failed", "cancelled"):
+                failed += 1
+        if done or failed:
+            message = f"跨盘补源结束，成功 {done} 个"
+            if failed:
+                message += f"，失败 {failed} 个"
+            print(message)
+            add_notify(f"《{task.get('taskname')}》{message}\n")
+    except UploadRateLimited:
+        print("115 上传被限流，后续跨盘补源已暂停")
+        add_notify(f"《{task.get('taskname')}》115 上传被限流，跨盘补源已暂停\n")
+    except Exception as exc:
+        print(f"跨盘补源失败: {exc}")
+        add_notify(f"❗《{task.get('taskname')}》跨盘补源失败: {exc}\n")
+
+
+def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=None):
     try:
         from app.sdk.pan115_share import (
             choose_files_to_receive,
@@ -6045,6 +6274,14 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
         if not allowed:
             print(reason)
             continue
+        cross_state = {"done": False}
+
+        def fill_from_quark(cross_state=cross_state, task=task):
+            if cross_state["done"]:
+                return
+            cross_state["done"] = True
+            _run_task_cross_fill(task, cookie, rate, quark_account)
+
         try:
             searched = _search_share_urls(task.get("taskname"), "115")
             urls = _pick_share_urls([], searched, is_115_share_url, _115_share_key)
@@ -6052,6 +6289,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
                 message = "没有找到可转存的 115 分享"
                 print(message)
                 add_notify(f"《{task.get('taskname')}》{message}\n")
+                fill_from_quark()
                 continue
             print(f"候选分享 {len(urls)} 个")
             candidates = []
@@ -6089,6 +6327,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
                 message = "没有读到可转存的文件"
                 print(message)
                 add_notify(f"《{task.get('taskname')}》{message}\n")
+                fill_from_quark()
                 continue
             dest_cid = ensure_115_save_dir(cookie, task.get("savepath") or "", rate)
             existing = list_115_own_filenames(cookie, dest_cid, rate)
@@ -6105,6 +6344,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
                 message = "没有需要补的剧集，已有文件已跳过"
                 print(message)
                 add_notify(f"《{task.get('taskname')}》{message}\n")
+                fill_from_quark()
                 continue
             grouped = {}
             order = []
@@ -6140,9 +6380,11 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False):
                 message = "文件已在网盘中，没有新文件"
             print(message)
             add_notify(f"《{task.get('taskname')}》{message}\n")
+            fill_from_quark()
         except Exception as exc:
             print(f"❌ 115 转存失败: {exc}")
             add_notify(f"❗《{task.get('taskname')}》115 转存失败: {exc}\n")
+            fill_from_quark()
 
 
 def do_save(account, tasklist=[], ignore_execution_rules=False):
@@ -6150,7 +6392,7 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
     pan_tasks = [task for task in tasklist if str(task.get("provider") or "") == "115"]
     tasklist = [task for task in tasklist if str(task.get("provider") or "") != "115"]
     if pan_tasks:
-        _run_115_save_tasks(pan_tasks, ignore_execution_rules)
+        _run_115_save_tasks(pan_tasks, ignore_execution_rules, account)
     if not tasklist:
         return
     print(f"🧩 载入插件")
@@ -8090,6 +8332,11 @@ def main():
         print(f"⚙️ 正从 {config_path} 文件中读取配置")
         CONFIG_DATA = Config.read_json(config_path)
         Config.breaking_change_update(CONFIG_DATA)
+        try:
+            from app.sdk.cross_fill import configure_store
+            configure_store(os.path.join(os.path.dirname(os.path.abspath(config_path)), "cross_fill_jobs.json"))
+        except Exception as exc:
+            print(f"跨盘补源记录初始化失败: {exc}")
         cookie_val = CONFIG_DATA.get("cookie")
         if not CONFIG_DATA.get("magic_regex"):
             CONFIG_DATA["magic_regex"] = MAGIC_REGEX
@@ -8148,7 +8395,7 @@ def main():
         else:
             pan_tasks = [task for task in transfer_tasks if str(task.get("provider") or "") == "115"]
             if pan_tasks:
-                _run_115_save_tasks(pan_tasks, ignore_execution_rules)
+                _run_115_save_tasks(pan_tasks, ignore_execution_rules, None)
             quark_tasks = [task for task in transfer_tasks if str(task.get("provider") or "") != "115"]
             if quark_tasks:
                 print("夸克账号不可用，跳过夸克转存")

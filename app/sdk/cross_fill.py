@@ -1,0 +1,595 @@
+"""115 任务的跨盘补源：从夸克下载缺集，再上传到 115。同一时间只处理一个文件。"""
+
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import threading
+import time
+import uuid
+from datetime import datetime
+
+import requests
+
+from .pan115_upload import UploadFailed, UploadRateLimited, upload_file
+
+DEFAULT_TMP_PATH = "/app/Tmp"
+DEFAULT_INTERVAL_SECONDS = 15
+DEFAULT_MAX_FILES = 1
+DEFAULT_DOWNLOAD_PARALLEL = 1
+DEFAULT_BACKOFF_SECONDS = 300
+SEGMENT_BYTES = 16 * 1024 * 1024
+QUARK_CLIENT_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) quark-cloud-drive/3.14.2 Chrome/112.0.5615.165 "
+    "Electron/24.1.3.8 Safari/537.36 Channel/pckk_other_ch"
+)
+STATUS_TEXT = {
+    "queued": "排队中",
+    "downloading": "下载中",
+    "uploading": "上传中",
+    "done": "已完成",
+    "failed": "失败",
+    "cancelled": "已取消",
+}
+
+_store = None
+_store_guard = threading.Lock()
+
+
+def _clamp_int(value, fallback, low, high):
+    try:
+        number = int(float(fallback if value in (None, "") else value))
+    except (TypeError, ValueError):
+        number = int(fallback)
+    return max(low, min(high, number))
+
+
+def cross_fill_settings(config):
+    data = config if isinstance(config, dict) else {}
+    path = str(data.get("cross_fill_tmp_path") or DEFAULT_TMP_PATH).strip() or DEFAULT_TMP_PATH
+    return {
+        "tmp_path": path,
+        "file_interval_seconds": _clamp_int(data.get("cross_fill_file_interval_seconds"), DEFAULT_INTERVAL_SECONDS, 5, 600),
+        "max_files": _clamp_int(data.get("cross_fill_max_files"), DEFAULT_MAX_FILES, 1, 5),
+        "download_parallel": _clamp_int(data.get("cross_fill_download_parallel"), DEFAULT_DOWNLOAD_PARALLEL, 1, 3),
+        "backoff_seconds": _clamp_int(data.get("cross_fill_backoff_seconds"), DEFAULT_BACKOFF_SECONDS, 30, 3600),
+    }
+
+
+def ensure_cross_fill_settings(data):
+    if not isinstance(data, dict):
+        return data
+    settings = cross_fill_settings(data)
+    data["cross_fill_tmp_path"] = settings["tmp_path"]
+    data["cross_fill_file_interval_seconds"] = settings["file_interval_seconds"]
+    data["cross_fill_max_files"] = settings["max_files"]
+    data["cross_fill_download_parallel"] = settings["download_parallel"]
+    data["cross_fill_backoff_seconds"] = settings["backoff_seconds"]
+    return data
+
+
+def task_wants_cross_fill(task):
+    if not isinstance(task, dict):
+        return False
+    if str(task.get("provider") or "") != "115":
+        return False
+    return bool(task.get("cross_fill"))
+
+
+def limit_cross_fill_files(chosen, max_files):
+    count = _clamp_int(max_files, DEFAULT_MAX_FILES, 1, 5)
+    return list(chosen or [])[:count]
+
+
+def format_bytes(size):
+    try:
+        value = float(size or 0)
+    except (TypeError, ValueError):
+        value = 0
+    units = ("B", "KB", "MB", "GB", "TB")
+    index = 0
+    while value >= 1024 and index < len(units) - 1:
+        value /= 1024
+        index += 1
+    if index == 0:
+        return f"{int(value)} B"
+    return f"{value:.1f} {units[index]}"
+
+
+def space_report(path):
+    target = str(path or "").strip() or DEFAULT_TMP_PATH
+    if not os.path.isabs(target):
+        return {
+            "path": target,
+            "available": None,
+            "used": None,
+            "available_text": "—",
+            "used_text": "—",
+            "message": "请填写绝对路径",
+        }
+    probe = target if os.path.isdir(target) else os.path.dirname(target)
+    try:
+        free = shutil.disk_usage(probe).free if probe and os.path.isdir(probe) else None
+    except OSError as exc:
+        return {
+            "path": target,
+            "available": None,
+            "used": None,
+            "available_text": "—",
+            "used_text": "—",
+            "message": str(exc),
+        }
+    used = 0
+    message = ""
+    if os.path.isdir(target):
+        try:
+            for name in os.listdir(target):
+                full = os.path.join(target, name)
+                if os.path.isfile(full):
+                    used += os.path.getsize(full)
+        except OSError as exc:
+            message = str(exc)
+    elif free is None:
+        message = "目录不存在"
+    return {
+        "path": target,
+        "available": free,
+        "used": used,
+        "available_text": format_bytes(free) if free is not None else "—",
+        "used_text": format_bytes(used),
+        "message": message,
+    }
+
+
+def _now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+class JobStore:
+    def __init__(self, path):
+        self.path = path
+
+    def _load(self):
+        if not os.path.exists(self.path):
+            return {"pause_until": 0, "jobs": []}
+        try:
+            with open(self.path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return {"pause_until": 0, "jobs": []}
+        if not isinstance(data, dict):
+            return {"pause_until": 0, "jobs": []}
+        data["pause_until"] = float(data.get("pause_until") or 0)
+        if not isinstance(data.get("jobs"), list):
+            data["jobs"] = []
+        return data
+
+    def _save(self, data):
+        directory = os.path.dirname(self.path) or "."
+        os.makedirs(directory, exist_ok=True)
+        temporary = self.path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+        os.replace(temporary, self.path)
+
+    def _mutate(self, editor):
+        directory = os.path.dirname(self.path) or "."
+        os.makedirs(directory, exist_ok=True)
+        with open(self.path + ".lock", "a+") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            data = self._load()
+            result = editor(data)
+            self._save(data)
+            return result
+
+    def _read(self):
+        directory = os.path.dirname(self.path) or "."
+        os.makedirs(directory, exist_ok=True)
+        with open(self.path + ".lock", "a+") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            return self._load()
+
+    def paused(self):
+        return time.time() < float(self._read().get("pause_until") or 0)
+
+    def pause_until(self):
+        return float(self._read().get("pause_until") or 0)
+
+    def set_pause(self, until_ts):
+        def editor(data):
+            data["pause_until"] = float(until_ts or 0)
+        self._mutate(editor)
+
+    def list_jobs(self):
+        jobs = list(self._read().get("jobs") or [])
+        jobs.reverse()
+        for job in jobs:
+            job["status_text"] = STATUS_TEXT.get(job.get("status"), job.get("status") or "")
+        return jobs
+
+    def get(self, job_id):
+        for job in self._read().get("jobs") or []:
+            if job.get("id") == job_id:
+                copied = dict(job)
+                copied["status_text"] = STATUS_TEXT.get(copied.get("status"), copied.get("status") or "")
+                return copied
+        return None
+
+    def upsert(self, job):
+        def editor(data):
+            jobs = data["jobs"]
+            for index, item in enumerate(jobs):
+                if item.get("id") == job.get("id"):
+                    jobs[index] = job
+                    return dict(job)
+            jobs.append(job)
+            _trim_jobs(data)
+            return dict(job)
+        return self._mutate(editor)
+
+    def update(self, job_id, **fields):
+        changes = dict(fields)
+
+        def editor(data):
+            for item in data["jobs"]:
+                if item.get("id") != job_id:
+                    continue
+                incoming = dict(changes)
+                if "cancel" in incoming:
+                    item["cancel"] = bool(incoming.pop("cancel"))
+                if item.get("cancel") and incoming.get("status") not in ("cancelled", "done", "failed"):
+                    incoming["status"] = "cancelled"
+                    incoming["message"] = "已取消"
+                item.update(incoming)
+                item["updated_at"] = _now()
+                item["status_text"] = STATUS_TEXT.get(item.get("status"), item.get("status") or "")
+                return dict(item)
+            return None
+        return self._mutate(editor)
+
+    def request_cancel(self, job_id):
+        def editor(data):
+            for item in data["jobs"]:
+                if item.get("id") != job_id:
+                    continue
+                item["cancel"] = True
+                if item.get("status") in ("queued", "failed"):
+                    item["status"] = "cancelled"
+                    item["message"] = "已取消"
+                item["updated_at"] = _now()
+                item["status_text"] = STATUS_TEXT.get(item.get("status"), "")
+                return dict(item)
+            return None
+        return self._mutate(editor)
+
+
+def _trim_jobs(data):
+    jobs = data.get("jobs") or []
+    if len(jobs) <= 200:
+        return
+    terminal = {"done", "failed", "cancelled"}
+    kept = []
+    overflow = len(jobs) - 200
+    for job in jobs:
+        if overflow and job.get("status") in terminal:
+            overflow -= 1
+            continue
+        kept.append(job)
+    data["jobs"] = kept[-200:]
+
+
+def configure_store(path):
+    global _store
+    with _store_guard:
+        _store = JobStore(path)
+    return _store
+
+
+def get_store():
+    global _store
+    with _store_guard:
+        if _store is None:
+            _store = JobStore(os.path.join("config", "cross_fill_jobs.json"))
+        return _store
+
+
+def new_job(taskname, file_name, size, quark_fid, target_cid, savepath):
+    now = _now()
+    return {
+        "id": uuid.uuid4().hex[:12],
+        "taskname": str(taskname or ""),
+        "file_name": str(file_name or ""),
+        "size": int(size or 0),
+        "quark_fid": str(quark_fid or ""),
+        "target_cid": str(target_cid or "0"),
+        "savepath": str(savepath or ""),
+        "status": "queued",
+        "status_text": STATUS_TEXT["queued"],
+        "progress": 0,
+        "message": "排队中",
+        "cancel": False,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def _merge_cookie(base, extra):
+    jar = {}
+    for part in str(base or "").split(";"):
+        if "=" not in part:
+            continue
+        key, value = part.split("=", 1)
+        jar[key.strip()] = value.strip()
+    for part in str(extra or "").split(";"):
+        if "=" not in part:
+            continue
+        key, value = part.split("=", 1)
+        jar[key.strip()] = value.strip()
+    return "; ".join(f"{key}={value}" for key, value in jar.items())
+
+
+def quark_download_target(account, fid):
+    payload, set_cookie = account.download([fid])
+    payload = payload if isinstance(payload, dict) else {}
+    code = payload.get("code")
+    message = str(payload.get("message") or "")
+    if code == 23018 or "download file size limit" in message.lower():
+        raise RuntimeError("夸克拒绝下载该大文件，请开通会员或换来源")
+    data = payload.get("data") if isinstance(payload.get("data"), list) else []
+    first = data[0] if data and isinstance(data[0], dict) else {}
+    url = str(first.get("download_url") or "").strip()
+    if code not in (0, None) or not url:
+        raise RuntimeError(message or "获取夸克下载地址失败")
+    size = int(first.get("size") or 0)
+    cookie = _merge_cookie(getattr(account, "cookie", ""), set_cookie)
+    return {"url": url, "cookie": cookie, "size": size, "file_name": str(first.get("file_name") or "")}
+
+
+def _download_headers(cookie):
+    return {
+        "Cookie": cookie,
+        "User-Agent": QUARK_CLIENT_UA,
+        "Referer": "https://pan.quark.cn/",
+    }
+
+
+def _discover_size(url, headers, http):
+    response = http.get(url, headers={**headers, "Range": "bytes=0-0"}, timeout=30, stream=True)
+    try:
+        if response.status_code == 206:
+            span = str(response.headers.get("Content-Range") or "")
+            total = span.rsplit("/", 1)[-1]
+            if total.isdigit():
+                return int(total)
+        length = response.headers.get("Content-Length")
+        if response.status_code == 200 and str(length or "").isdigit():
+            return int(length)
+    finally:
+        response.close()
+    return 0
+
+
+def _write_range(url, headers, start, end, dest, http):
+    request_headers = dict(headers)
+    request_headers["Range"] = f"bytes={start}-{end}"
+    response = http.get(url, headers=request_headers, timeout=300)
+    if response.status_code not in (200, 206):
+        raise RuntimeError(f"夸克下载失败（HTTP {response.status_code}）")
+    if response.status_code == 200 and start != 0:
+        raise RuntimeError("夸克下载没有按分段返回")
+    data = response.content
+    expected = end - start + 1
+    if response.status_code == 206 and len(data) != expected:
+        raise RuntimeError("夸克下载分段不完整")
+    with open(dest, "r+b") as handle:
+        handle.seek(start)
+        handle.write(data)
+
+
+def download_to_file(url, cookie, dest, size=0, parallel=1, progress=None, cancel_check=None, http=None):
+    sender = http or requests
+    headers = _download_headers(cookie)
+    total = int(size or 0)
+    if total <= 0:
+        total = _discover_size(url, headers, sender)
+    if cancel_check and cancel_check():
+        raise RuntimeError("已取消")
+    if total <= 0:
+        hasher = hashlib.sha1()
+        written = 0
+        with sender.get(url, headers=headers, timeout=300, stream=True) as response:
+            if response.status_code >= 400:
+                raise RuntimeError(f"夸克下载失败（HTTP {response.status_code}）")
+            with open(dest, "wb") as handle:
+                for chunk in response.iter_content(1024 * 1024):
+                    if cancel_check and cancel_check():
+                        raise RuntimeError("已取消")
+                    if not chunk:
+                        continue
+                    handle.write(chunk)
+                    hasher.update(chunk)
+                    written += len(chunk)
+                    if progress:
+                        progress(written, written)
+        return {"sha1": hasher.hexdigest().upper(), "size": written}
+
+    with open(dest, "wb") as handle:
+        handle.truncate(total)
+    ranges = []
+    start = 0
+    while start < total:
+        end = min(start + SEGMENT_BYTES, total) - 1
+        ranges.append((start, end))
+        start = end + 1
+    workers = max(1, min(int(parallel or 1), 3))
+    done = {"bytes": 0}
+    lock = threading.Lock()
+
+    def one(pair):
+        if cancel_check and cancel_check():
+            raise RuntimeError("已取消")
+        begin, end = pair
+        _write_range(url, headers, begin, end, dest, sender)
+        with lock:
+            done["bytes"] += end - begin + 1
+            current = done["bytes"]
+        if progress:
+            progress(current, total)
+
+    if workers == 1:
+        for pair in ranges:
+            one(pair)
+    else:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(one, pair) for pair in ranges]
+            for future in as_completed(futures):
+                future.result()
+    return {"sha1": _hash_file(dest), "size": total}
+
+
+def _hash_file(path):
+    hasher = hashlib.sha1()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    return hasher.hexdigest().upper()
+
+
+def _remove_file(path):
+    if path and os.path.isfile(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _delete_quark_source(account, fid):
+    if account is None or not fid or not hasattr(account, "delete"):
+        return
+    try:
+        account.delete([fid])
+    except Exception:
+        return
+
+
+def execute_job(job, account, cookie_115, settings, store, download=None, upload=None, remove_source=None):
+    """下载到临时目录并上传到 115。无论成功、失败还是取消，结束时都删除临时文件。"""
+    settings = settings or cross_fill_settings({})
+    local_path = os.path.join(settings["tmp_path"], f"{job.get('id')}.part")
+    job_id = job.get("id")
+
+    def cancelled():
+        current = store.get(job_id) or {}
+        return bool(current.get("cancel"))
+
+    def report(status, message, progress):
+        return store.update(job_id, status=status, message=message, progress=int(progress or 0), local_path="")
+
+    try:
+        os.makedirs(settings["tmp_path"], exist_ok=True)
+    except OSError as exc:
+        report("failed", f"临时目录不可用: {exc}", 0)
+        return store.get(job_id)
+
+    if cancelled() or store.paused():
+        message = "已取消" if cancelled() else "115 上传限流，本轮已暂停"
+        report("cancelled" if cancelled() else "failed", message, 0)
+        return store.get(job_id)
+
+    size = int(job.get("size") or 0)
+    try:
+        free = shutil.disk_usage(settings["tmp_path"]).free
+    except OSError:
+        free = None
+    if size and free is not None and free < size + 64 * 1024 * 1024:
+        report("failed", "临时目录空间不足", 0)
+        return store.get(job_id)
+
+    try:
+        report("downloading", "正在从夸克下载", 0)
+
+        def on_download(done, total):
+            if total:
+                report("downloading", "正在从夸克下载", min(99, int(done * 100 / total)))
+
+        if download is None:
+            target = quark_download_target(account, job.get("quark_fid"))
+            info = download_to_file(
+                target["url"],
+                target["cookie"],
+                local_path,
+                target.get("size") or size,
+                settings["download_parallel"],
+                on_download,
+                cancelled,
+            )
+        else:
+            info = download(account, job, local_path, settings, on_download, cancelled)
+        if cancelled():
+            report("cancelled", "已取消", 0)
+            return store.get(job_id)
+        info = info if isinstance(info, dict) else {}
+        report("uploading", "正在上传到 115", 0)
+
+        def on_upload(done, total):
+            if total:
+                report("uploading", "正在上传到 115", min(99, int(done * 100 / total)))
+
+        if upload is None:
+            result = upload_file(
+                cookie_115,
+                local_path,
+                job.get("file_name"),
+                job.get("target_cid") or "0",
+                info.get("sha1") or "",
+                int(info.get("size") or size or 0),
+                on_upload,
+                cancelled,
+            )
+        else:
+            result = upload(cookie_115, local_path, job, info, settings, on_upload, cancelled)
+        result = result if isinstance(result, dict) else {}
+        report("done", result.get("message") or "完成", 100)
+        remover = remove_source or (lambda acc, item: _delete_quark_source(acc, item.get("quark_fid")))
+        remover(account, job)
+        return store.get(job_id)
+    except UploadRateLimited as exc:
+        store.set_pause(time.time() + int(settings["backoff_seconds"]))
+        report("failed", str(exc) or "115 上传限流，已暂停后续补源", 0)
+        raise
+    except Exception as exc:
+        report("failed", str(exc) or "跨盘补源失败", 0)
+        return store.get(job_id)
+    finally:
+        _remove_file(local_path)
+
+
+def run_batch(jobs, runner, store, interval_seconds):
+    """串行执行。遇到 115 限流后，本轮剩下的文件不再上传。"""
+    for index, job in enumerate(jobs or []):
+        if store.paused():
+            store.update(job.get("id"), status="failed", message="115 上传限流，本轮已暂停", progress=0)
+            continue
+        if index > 0 and interval_seconds:
+            time.sleep(float(interval_seconds))
+            if store.paused():
+                store.update(job.get("id"), status="failed", message="115 上传限流，本轮已暂停", progress=0)
+                continue
+        try:
+            runner(job)
+        except UploadRateLimited:
+            for rest in (jobs or [])[index + 1:]:
+                store.update(rest.get("id"), status="failed", message="115 上传限流，本轮已暂停", progress=0)
+            return
+        except UploadFailed as exc:
+            store.update(job.get("id"), status="failed", message=str(exc) or "上传失败", progress=0)
+        except Exception as exc:
+            current = store.get(job.get("id")) or {}
+            if current.get("status") == "queued":
+                store.update(job.get("id"), status="failed", message=str(exc) or "跨盘补源失败", progress=0)

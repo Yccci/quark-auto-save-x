@@ -392,6 +392,11 @@
               </a>
             </li>
             <li class="nav-item">
+              <a class="nav-link" href="#" :class="{active: activeTab === 'transfers'}" @click="changeTab('transfers')">
+                <i class="bi bi-arrow-left-right"></i> <span class="nav-text">传输任务</span>
+              </a>
+            </li>
+            <li class="nav-item">
               <a class="nav-link" href="#" :class="{active: activeTab === 'discovery'}" @click="changeTab('discovery')">
                 <i class="bi bi-film"></i> <span class="nav-text">影视发现</span>
               </a>
@@ -558,6 +563,52 @@
                 </div>
               </div>
               <div class="text-muted" style="font-size: 0.85rem;">默认与 115-media-hub 相同：接口至少间隔 0.35 秒，目录列表缓存 60 秒，下载链接缓存 20 秒。间隔调大、缓存调长，能减少重复请求。</div>
+              <div class="row title mt-3" title="115 任务勾选跨盘补源后，缺的集会先下载到这个目录，上传到 115 后自动删除">
+                <div class="col">
+                  <h2 style="display: inline-block; font-size: 1.25rem;">跨盘补源</h2>
+                </div>
+              </div>
+              <div class="input-group mb-2" title="跨盘补源的临时下载目录。右边是这块磁盘的可用空间，以及目录里临时文件已经占用的空间">
+                <div class="input-group-prepend">
+                  <span class="input-group-text">临时目录</span>
+                </div>
+                <input type="text" class="form-control" v-model="formData.cross_fill_tmp_path" placeholder="/app/Tmp" @change="loadCrossFillSpace">
+                <div class="input-group-append">
+                  <span class="input-group-text">可用 {{ crossFillSpace.available_text }}</span>
+                  <span class="input-group-text">已用 {{ crossFillSpace.used_text }}</span>
+                </div>
+              </div>
+              <div v-if="crossFillSpace.message" class="text-danger mb-2" style="font-size: 0.85rem;">{{ crossFillSpace.message }}</div>
+              <div class="row">
+                <div class="col-md-3 mb-2">
+                  <div class="input-group" title="两个文件之间至少间隔这么久再上传到 115。调大更稳">
+                    <div class="input-group-prepend"><span class="input-group-text">文件间隔</span></div>
+                    <input type="number" class="form-control no-spinner" min="5" max="600" step="1" v-model.number="formData.cross_fill_file_interval_seconds">
+                    <div class="input-group-append"><span class="input-group-text">秒</span></div>
+                  </div>
+                </div>
+                <div class="col-md-3 mb-2">
+                  <div class="input-group" title="每个 115 任务一轮最多从夸克补几个文件。默认 1，避免连续上传">
+                    <div class="input-group-prepend"><span class="input-group-text">单次最多</span></div>
+                    <input type="number" class="form-control no-spinner" min="1" max="5" step="1" v-model.number="formData.cross_fill_max_files">
+                    <div class="input-group-append"><span class="input-group-text">个</span></div>
+                  </div>
+                </div>
+                <div class="col-md-3 mb-2">
+                  <div class="input-group" title="从夸克分段下载的并发。默认 1。调高会加快下载，也更容易碰到夸克限制">
+                    <div class="input-group-prepend"><span class="input-group-text">下载并发</span></div>
+                    <input type="number" class="form-control no-spinner" min="1" max="3" step="1" v-model.number="formData.cross_fill_download_parallel">
+                  </div>
+                </div>
+                <div class="col-md-3 mb-2">
+                  <div class="input-group" title="115 返回限流后，这段时间里不再继续上传">
+                    <div class="input-group-prepend"><span class="input-group-text">限流暂停</span></div>
+                    <input type="number" class="form-control no-spinner" min="30" max="3600" step="1" v-model.number="formData.cross_fill_backoff_seconds">
+                    <div class="input-group-append"><span class="input-group-text">秒</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="text-muted" style="font-size: 0.85rem;">默认一次只补 1 个文件，文件之间至少隔 15 秒，下载并发为 1。115 返回限流后暂停 300 秒。临时文件在任务结束时删除。</div>
             </div>
 
             <div class="row title" title="设置任务的定时、延迟规则与执行周期模式，查阅Wiki了解详情">
@@ -1426,6 +1477,15 @@
                       </select>
                     </div>
                   </div>
+                  <div v-if="taskProviderOf(task) === '115'" class="form-group row" title="默认关闭。勾选后，115 分享补不齐的缺集才从夸克下载，再上传到这个任务的保存路径">
+                    <label class="col-sm-2 col-form-label">跨盘补源</label>
+                    <div class="col-sm-10 col-form-label">
+                      <div class="form-check">
+                        <input class="form-check-input" type="checkbox" v-model="task.cross_fill">
+                        <label class="form-check-label">从夸克补到 115</label>
+                      </div>
+                    </div>
+                  </div>
                   
                   <div class="form-group row" title="名称包含过滤词汇的项目不会被转存，多个词用逗号分隔，支持通过文件名和扩展名过滤文件和文件夹，支持使用保留词|过滤词的格式实现高级过滤，查阅Wiki了解详情">
                     <label class="col-sm-2 col-form-label">过滤规则</label>
@@ -2107,6 +2167,44 @@
                   </div>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <div v-if="activeTab === 'transfers'">
+            <div style="height: 20px;"></div>
+            <div class="d-flex align-items-center mb-2">
+              <h2 style="font-size: 1.5rem; margin: 0;">传输任务</h2>
+              <button type="button" class="btn btn-outline-secondary btn-sm ml-auto" @click="loadCrossFillJobs">刷新</button>
+            </div>
+            <div class="text-muted mb-2" style="font-size: 0.85rem;">这里只显示跨盘补源。115 任务勾选之后，缺的集会从夸克下载再上传到 115。同一时间只传一个文件，结束后临时文件会删除。</div>
+            <div v-if="crossFillPaused" class="text-warning mb-2" style="font-size: 0.85rem;">115 上传限流，暂停中。</div>
+            <div v-if="!crossFillJobs.length" class="text-muted">还没有传输任务</div>
+            <div v-else class="table-responsive">
+              <table class="table table-sm">
+                <thead>
+                  <tr>
+                    <th>任务</th>
+                    <th>文件</th>
+                    <th>状态</th>
+                    <th>进度</th>
+                    <th>说明</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="job in crossFillJobs" :key="job.id">
+                    <td>{{ job.taskname }}</td>
+                    <td>{{ job.file_name }}</td>
+                    <td>{{ job.status_text }}</td>
+                    <td>{{ job.progress || 0 }}%</td>
+                    <td>{{ job.message }}</td>
+                    <td class="text-nowrap">
+                      <button v-if="job.status === 'failed'" type="button" class="btn btn-outline-secondary btn-sm" @click="retryCrossFillJob(job)">重试</button>
+                      <button v-if="job.status === 'queued' || job.status === 'downloading' || job.status === 'uploading'" type="button" class="btn btn-outline-secondary btn-sm" @click="cancelCrossFillJob(job)">取消</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -3034,6 +3132,15 @@
                   </select>
                 </div>
               </div>
+              <div v-if="taskProviderOf(createTask.taskData) === '115'" class="form-group row" title="默认关闭。勾选后，115 分享补不齐的缺集才从夸克下载，再上传到这个任务的保存路径">
+                <label class="col-sm-2 col-form-label">跨盘补源</label>
+                <div class="col-sm-10 col-form-label">
+                  <div class="form-check">
+                    <input class="form-check-input" type="checkbox" v-model="createTask.taskData.cross_fill">
+                    <label class="form-check-label">从夸克补到 115</label>
+                  </div>
+                </div>
+              </div>
 
               <div class="form-group row" title="名称包含过滤词汇的项目不会被转存，多个词用逗号分隔，支持通过文件名和扩展名过滤文件和文件夹，支持使用保留词|过滤词的格式实现高级过滤，查阅Wiki了解详情">
                 <label class="col-sm-2 col-form-label">过滤规则</label>
@@ -3334,6 +3441,11 @@
           api_115_rate_limit_seconds: 0.35,
           api_115_list_cache_ttl_seconds: 60,
           api_115_download_url_cache_ttl_seconds: 20,
+          cross_fill_tmp_path: "/app/Tmp",
+          cross_fill_file_interval_seconds: 15,
+          cross_fill_max_files: 1,
+          cross_fill_download_parallel: 1,
+          cross_fill_backoff_seconds: 300,
           share_candidate_limit: 0,
           push_config: {},
           push_notify_type: 'full',
@@ -3457,6 +3569,7 @@
           use_tmdb_naming: true,
           provider: "quark",
           quality_priority: "ultra",
+          cross_fill: false,
           execution_mode: null, // 将在openCreateTaskModal中设置为formData.execution_mode
           auto_extract_archive: "" // 空字符串表示继承全局设置
         },
@@ -3565,6 +3678,10 @@
           currentResourceIndex: -1
         },
         activeTab: 'config',
+        crossFillJobs: [],
+        crossFillPaused: false,
+        crossFillTimer: null,
+        crossFillSpace: { available_text: "—", used_text: "—", message: "" },
         configModified: false,
         // 标志：当由后端推送或编辑元数据保存触发的程序性更新时，暂时抑制未保存提示
         suppressConfigModifiedOnce: false,
@@ -3935,7 +4052,8 @@
             startfid: "",
             shareurl_ban: null,
             provider: "quark",
-            quality_priority: "ultra"
+            quality_priority: "ultra",
+            cross_fill: false
           }
         }
       },
@@ -9374,6 +9492,50 @@
           
           return encodeURIComponent(cleanedName);
         },
+        loadCrossFillSpace() {
+          const path = (this.formData && this.formData.cross_fill_tmp_path) || "/app/Tmp";
+          axios.get("/api/cross_fill/space", { params: { path } }).then(response => {
+            const data = response.data || {};
+            if (!data.success) return;
+            this.crossFillSpace = {
+              available_text: data.available_text || "—",
+              used_text: data.used_text || "—",
+              message: data.message || ""
+            };
+          }).catch(() => {});
+        },
+        loadCrossFillJobs() {
+          axios.get("/api/cross_fill/jobs").then(response => {
+            const data = response.data || {};
+            if (!data.success) return;
+            this.crossFillJobs = data.jobs || [];
+            this.crossFillPaused = !!data.paused;
+          }).catch(() => {});
+        },
+        startCrossFillPolling() {
+          this.loadCrossFillJobs();
+          if (this.crossFillTimer) return;
+          this.crossFillTimer = setInterval(() => {
+            if (this.activeTab === "transfers") this.loadCrossFillJobs();
+          }, 3000);
+        },
+        stopCrossFillPolling() {
+          if (!this.crossFillTimer) return;
+          clearInterval(this.crossFillTimer);
+          this.crossFillTimer = null;
+        },
+        cancelCrossFillJob(job) {
+          if (!job || !job.id) return;
+          axios.post("/api/cross_fill/jobs/" + job.id + "/cancel").then(() => this.loadCrossFillJobs());
+        },
+        retryCrossFillJob(job) {
+          if (!job || !job.id) return;
+          axios.post("/api/cross_fill/jobs/" + job.id + "/retry").then(response => {
+            const data = response.data || {};
+            if (!data.success && data.message && typeof this.showToast === "function") this.showToast(data.message);
+            this.loadCrossFillJobs();
+          });
+        },
         changeTab(tab) {
           this.activeTab = tab;
           // 在本地存储中保存当前标签页状态
@@ -9424,6 +9586,15 @@
             // 获取账号详细信息
             this.fetchAccountsDetail();
             this.loadFileListWithoutLoading(this.fileManager.currentFolder);
+          }
+
+          if (tab === 'transfers') {
+            this.startCrossFillPolling();
+          } else {
+            this.stopCrossFillPolling();
+          }
+          if (tab === 'config') {
+            this.loadCrossFillSpace();
           }
           
           // 当切换到追剧日历标签时加载日历数据
@@ -9588,6 +9759,16 @@
               if (config_data.share_candidate_limit === undefined || config_data.share_candidate_limit === null || config_data.share_candidate_limit === "") {
                 config_data.share_candidate_limit = 0;
               }
+              if (!config_data.cross_fill_tmp_path) config_data.cross_fill_tmp_path = "/app/Tmp";
+              if (config_data.cross_fill_file_interval_seconds === undefined || config_data.cross_fill_file_interval_seconds === null || config_data.cross_fill_file_interval_seconds === "") config_data.cross_fill_file_interval_seconds = 15;
+              if (!config_data.cross_fill_max_files) config_data.cross_fill_max_files = 1;
+              if (!config_data.cross_fill_download_parallel) config_data.cross_fill_download_parallel = 1;
+              if (!config_data.cross_fill_backoff_seconds) config_data.cross_fill_backoff_seconds = 300;
+              if (Array.isArray(config_data.tasklist)) {
+                config_data.tasklist.forEach(task => {
+                  if (task && task.cross_fill === undefined) task.cross_fill = false;
+                });
+              }
               this.normalizeTaskSettings(config_data.task_settings || (config_data.task_settings = {}));
               if (config_data.task_settings.search_preferred_sharers === undefined) {
                 config_data.task_settings.search_preferred_sharers = "";
@@ -9710,6 +9891,7 @@
               this.suppressConfigModifiedOnce = true;
               this.normalizeTmdbMetadata(config_data);
               this.formData = config_data;
+              this.loadCrossFillSpace();
               
               setTimeout(() => {
                 this.configModified = false;
@@ -18566,6 +18748,9 @@
         if (savedTab) {
           this.activeTab = savedTab;
         }
+        if (this.activeTab === 'transfers') {
+          this.startCrossFillPolling();
+        }
         
         // 从本地存储中恢复侧边栏折叠状态
         const savedSidebarState = localStorage.getItem('quarkAutoSave_sidebarCollapsed');
@@ -18754,6 +18939,7 @@
         
         // 停止任务列表后台监听
         this.stopTasklistAutoWatch();
+        this.stopCrossFillPolling();
       }
     });
   </script>

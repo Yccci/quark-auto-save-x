@@ -1049,6 +1049,8 @@ def get_app_ver():
 PYTHON_PATH = "python3" if os.path.exists("/usr/bin/python3") else "python"
 SCRIPT_PATH = os.environ.get("SCRIPT_PATH", "./quark_auto_save.py")
 CONFIG_PATH = os.environ.get("CONFIG_PATH", "./config/quark_config.json")
+from sdk.cross_fill import configure_store, ensure_cross_fill_settings, get_store, space_report
+configure_store(os.path.join(os.path.dirname(os.path.abspath(CONFIG_PATH)), "cross_fill_jobs.json"))
 PLUGIN_FLAGS = os.environ.get("PLUGIN_FLAGS", "")
 DEBUG = os.environ.get("DEBUG", "false").lower() == "true"
 # 从环境变量获取端口，默认为5005
@@ -2480,6 +2482,7 @@ def get_data():
     if "cookie_115_app" not in data:
         data["cookie_115_app"] = "wechatmini"
     ensure_115_risk_settings(data)
+    ensure_cross_fill_settings(data)
     ensure_share_candidate_limit(data)
 
     # 初始化搜索来源默认结构
@@ -2506,6 +2509,86 @@ def get_data():
     data["api_token"] = get_login_token()
     data["task_plugins_config_default"] = task_plugins_config_default
     return jsonify({"success": True, "data": data})
+
+
+@app.route("/api/cross_fill/space")
+def cross_fill_space():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    data = Config.read_json(CONFIG_PATH)
+    ensure_cross_fill_settings(data)
+    path = request.args.get("path") or data.get("cross_fill_tmp_path")
+    report = space_report(path)
+    report["success"] = True
+    return jsonify(report)
+
+
+@app.route("/api/cross_fill/jobs")
+def cross_fill_jobs():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    store = get_store()
+    return jsonify({
+        "success": True,
+        "jobs": store.list_jobs(),
+        "paused": store.paused(),
+        "pause_until": store.pause_until(),
+    })
+
+
+@app.route("/api/cross_fill/jobs/<job_id>/cancel", methods=["POST"])
+def cross_fill_cancel(job_id):
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    job = get_store().request_cancel(job_id)
+    if not job:
+        return jsonify({"success": False, "message": "任务不存在"})
+    return jsonify({"success": True, "job": job})
+
+
+def _retry_cross_fill_job(job_id):
+    try:
+        from sdk.cross_fill import cross_fill_settings, execute_job
+        cfg = Config.read_json(CONFIG_PATH)
+        ensure_cross_fill_settings(cfg)
+        cookies = Config.get_cookies(cfg.get("cookie")) or []
+        if cookies is False:
+            cookies = []
+        cookie_115 = str(cfg.get("cookie_115") or "").strip()
+        store = get_store()
+        if not cookies:
+            store.update(job_id, status="failed", cancel=False, message="未配置夸克 Cookie", progress=0)
+            return
+        if not cookie_115:
+            store.update(job_id, status="failed", cancel=False, message="未配置 115 Cookie", progress=0)
+            return
+        account = Quark(cookies[0])
+        job = store.get(job_id) or {"id": job_id}
+        execute_job(job, account, cookie_115, cross_fill_settings(cfg), store)
+    except Exception as exc:
+        try:
+            get_store().update(job_id, status="failed", message=str(exc), progress=0)
+        except Exception:
+            logging.exception("跨盘补源重试失败")
+
+
+@app.route("/api/cross_fill/jobs/<job_id>/retry", methods=["POST"])
+def cross_fill_retry(job_id):
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    store = get_store()
+    job = store.get(job_id)
+    if not job:
+        return jsonify({"success": False, "message": "任务不存在"})
+    if job.get("status") in ("queued", "downloading", "uploading"):
+        return jsonify({"success": False, "message": "任务还在进行"})
+    if store.paused():
+        return jsonify({"success": False, "message": "115 上传限流，暂停结束后再重试"})
+    if not job.get("quark_fid"):
+        return jsonify({"success": False, "message": "夸克中转文件已经不在，无法重试"})
+    store.update(job_id, status="queued", cancel=False, message="排队中", progress=0)
+    Thread(target=_retry_cross_fill_job, args=(job_id,), daemon=True).start()
+    return jsonify({"success": True})
 
 
 def sync_task_plugins_config():
@@ -2847,6 +2930,7 @@ def update():
         config_data['performance'].setdefault('backup_enabled', True)
         config_data['performance'].setdefault('backup_max_count', 4)
     ensure_115_risk_settings(config_data)
+    ensure_cross_fill_settings(config_data)
     ensure_share_candidate_limit(config_data)
     Config.write_json(CONFIG_PATH, config_data)
     # 更新session token，确保当前会话在用户名密码更改后仍然有效
