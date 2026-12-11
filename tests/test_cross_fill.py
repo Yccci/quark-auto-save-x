@@ -9,6 +9,7 @@ from app.sdk.cross_fill import (
     cross_fill_settings,
     delete_empty_transit_folder,
     _SpeedMeter,
+    download_to_file,
     execute_job,
     format_speed,
     limit_cross_fill_files,
@@ -79,6 +80,35 @@ class CrossFillTests(unittest.TestCase):
             self.assertIsNone(store.get(queued["id"]))
             self.assertEqual(store.clear_all(), 0)
             self.assertEqual(store.list_jobs(), [])
+
+    def test_download_sends_the_real_url(self):
+        class Response:
+            status_code = 206
+
+            def iter_content(self, _size):
+                yield b"abcd"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        class Http:
+            def __init__(self):
+                self.urls = []
+
+            def get(self, url, headers=None, timeout=None, stream=None):
+                self.urls.append(url)
+                return Response()
+
+        http = Http()
+        with tempfile.TemporaryDirectory() as directory:
+            dest = os.path.join(directory, "a.part")
+            download_to_file("https://cdn.example/video", "cookie", dest, size=4, parallel=1, http=http)
+            self.assertEqual(http.urls, ["https://cdn.example/video"])
+            with open(dest, "rb") as handle:
+                self.assertEqual(handle.read(), b"abcd")
 
     def test_speed_text_uses_recent_bytes(self):
         self.assertEqual(format_speed(0), "")

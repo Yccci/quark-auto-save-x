@@ -599,13 +599,13 @@ def download_to_file(url, cookie, dest, size=0, parallel=1, progress=None, cance
     sender = http or _download_session(workers)
     headers = _download_headers(cookie)
     try:
-        return _download_with_sender(sender, headers, dest, size, workers, progress, cancel_check)
+        return _download_with_sender(url, sender, headers, dest, size, workers, progress, cancel_check)
     finally:
         if own_session:
             sender.close()
 
 
-def _download_with_sender(sender, headers, dest, size, workers, progress, cancel_check):
+def _download_with_sender(url, sender, headers, dest, size, workers, progress, cancel_check):
     total = int(size or 0)
     if total <= 0:
         total = _discover_size(url, headers, sender)
