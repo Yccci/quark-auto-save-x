@@ -1843,7 +1843,7 @@
                   </div>
                   <button type="button" class="btn btn-outline-plex batch-rename-btn" v-if="fileManager.provider !== '115' && formData.plugins && formData.plugins.plex && formData.plugins.plex.url && formData.plugins.plex.token && formData.plugins.plex.quark_root_path && formData.button_display.refresh_plex !== 'disabled'" @click="refreshFileManagerPlexLibrary" title="刷新Plex媒体库"><img src="./static/images/Plex.svg" class="plex-icon"></button>
                   <button type="button" class="btn btn-outline-alist batch-rename-btn" v-if="fileManager.provider !== '115' && formData.plugins && formData.plugins.alist && formData.plugins.alist.url && formData.plugins.alist.token && formData.plugins.alist.storage_id && formData.button_display.refresh_alist !== 'disabled'" @click="refreshFileManagerAlistDirectory" title="刷新AList目录"><img src="https://cdn.jsdelivr.net/gh/alist-org/logo@main/logo.svg" class="alist-icon"></button>
-                  <button type="button" class="btn btn-outline-primary batch-rename-btn" v-if="fileManager.provider !== '115'" @click="createNewFolder" title="新建文件夹">
+                  <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="createNewFolder" title="新建文件夹">
                     <i class="bi bi-folder-plus"></i>
                   </button>
                   <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="refreshCurrentFolderCache" title="刷新当前目录缓存">
@@ -1869,7 +1869,7 @@
                     </div>
                     <button type="button" class="btn btn-outline-plex batch-rename-btn" v-if="fileManager.provider !== '115' && formData.plugins && formData.plugins.plex && formData.plugins.plex.url && formData.plugins.plex.token && formData.plugins.plex.quark_root_path && formData.button_display.refresh_plex !== 'disabled'" @click="refreshFileManagerPlexLibrary" title="刷新Plex媒体库"><img src="./static/images/Plex.svg" class="plex-icon"></button>
                     <button type="button" class="btn btn-outline-alist batch-rename-btn" v-if="fileManager.provider !== '115' && formData.plugins && formData.plugins.alist && formData.plugins.alist.url && formData.plugins.alist.token && formData.plugins.alist.storage_id && formData.button_display.refresh_alist !== 'disabled'" @click="refreshFileManagerAlistDirectory" title="刷新AList目录"><img src="https://cdn.jsdelivr.net/gh/alist-org/logo@main/logo.svg" class="alist-icon"></button>
-                    <button type="button" class="btn btn-outline-primary batch-rename-btn" v-if="fileManager.provider !== '115'" @click="createNewFolder" title="新建文件夹">
+                    <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="createNewFolder" title="新建文件夹">
                       <i class="bi bi-folder-plus"></i>
                     </button>
                     <button type="button" class="btn btn-outline-primary batch-rename-btn" @click="refreshCurrentFolderCache" title="刷新当前目录缓存">
@@ -9216,7 +9216,6 @@
         },
         // 新建文件夹
         createNewFolder() {
-          if (this.rejectFileManager115Mutation()) return;
           // 检查是否有文件正在编辑状态
           const editingFile = this.fileManager.fileList.find(file => file._editing);
           if (editingFile) {
@@ -9240,7 +9239,8 @@
           axios.post('/create_folder', {
             parent_folder_id: this.fileManager.currentFolder || '0',
             folder_name: folderName,
-            account_index: this.fileManager.selectedAccountIndex
+            account_index: this.fileManager.selectedAccountIndex,
+            provider: this.fileManager.provider === '115' ? '115' : 'quark'
           })
             .then(response => {
               if (response.data.success) {
@@ -12382,6 +12382,9 @@
               account_index: accountIndex
             };
           }
+          if ((modalType === 'move' || modalType === 'preview-filemanager') && this.fileManager.provider === '115') {
+            params.provider = '115';
+          }
           axios.get('/get_savepath_detail', {
             params: params
           }).then(response => {
@@ -12919,7 +12922,8 @@
           axios.post('/move_file', {
             file_ids: this.fileSelect.moveFileIds,
             target_folder_id: targetFolderId,
-            account_index: this.fileManager.selectedAccountIndex
+            account_index: this.fileManager.selectedAccountIndex,
+            provider: this.fileManager.provider === '115' ? '115' : 'quark'
           })
           .then(response => {
             if (response.data.success) {
@@ -15912,6 +15916,7 @@
         },
         // 多选/全选时：仅当选中项全部为压缩包时显示云解压
         showFileManagerExtractBtn(file) {
+          if (this.fileManager.provider === '115') return false;
           if (this.isMobileDevice() && this.fileManager.selectedFiles.length === 0) {
             return false;
           }
@@ -15947,7 +15952,6 @@
         },
         // 当前行是否有任意可显示的操作按钮
         showFileManagerActionBar(file) {
-          if (this.fileManager.provider === '115') return false;
           return this.showFileManagerRenameBtn(file)
             || this.showFileManagerExtractBtn(file)
             || this.showFileManagerMoveBtn(file)
@@ -16313,10 +16317,12 @@
             axios.post('/batch_rename', {
               files: [{
                 file_id: file.fid,
-                new_name: newName
+                new_name: newName,
+                old_name: file.file_name
               }],
-              // 添加账号索引参数，使用文件整理页面选中的账号
-              account_index: this.fileManager.selectedAccountIndex
+              save_path: this.fileManager.currentFolder || 'root',
+              account_index: this.fileManager.selectedAccountIndex,
+              provider: this.fileManager.provider === '115' ? '115' : 'quark'
             })
               .then(response => {
                 if (response.data.success) {
@@ -16338,16 +16344,11 @@
           }
         },
         previewAndRename() {
-          if (this.rejectFileManager115Mutation()) return;
           // 显示文件整理页面的命名预览模态框
           this.showFileManagerNamingPreview();
         },
         
         showFileManagerNamingPreview(folderId) {
-          if (this.fileManager.provider === '115') {
-            this.showToast('115 目前只支持浏览目录');
-            return;
-          }
           // 显示文件整理页面的命名预览模态框（区别于任务配置的命名预览）
           this.fileSelect.selectShare = false;
           this.fileSelect.selectDir = true;
@@ -16409,6 +16410,7 @@
               page_size: 99999,
               // 添加账号索引参数，使用文件整理页面选中的账号
               account_index: this.fileManager.selectedAccountIndex,
+              provider: this.fileManager.provider === '115' ? '115' : 'quark',
               // 仅处理选中的项目
               ...(renameScopeFileIds ? { file_ids: renameScopeFileIds.join(',') } : {})
             }
@@ -16528,7 +16530,9 @@
               file_name: file.file_name,
               delete_records: false,
               save_path: save_path,
-              account_index: this.fileManager.selectedAccountIndex
+              parent_folder_id: this.fileManager.currentFolder || '0',
+              account_index: this.fileManager.selectedAccountIndex,
+              provider: this.fileManager.provider === '115' ? '115' : 'quark'
             })
               .then(response => {
                 if (response.data.code === 0) {
@@ -16551,7 +16555,6 @@
         },
         // 开始重命名文件
         startRenameFile(file) {
-          if (this.rejectFileManager115Mutation()) return;
           // 多选时打开命名预览，仅处理选中项目
           if (this.fileManager.selectedFiles.length > 1 && this.fileManager.selectedFiles.includes(file.fid)) {
             this.previewAndRename();
@@ -16572,7 +16575,6 @@
         },
         // 开始移动文件或文件夹
         startMoveFile(file) {
-          if (this.rejectFileManager115Mutation()) return;
           // 设置移动模式相关参数
           this.fileSelect.moveMode = true;
           this.fileSelect.moveFileIds = this.fileManager.selectedFiles.length > 0 && this.fileManager.selectedFiles.includes(file.fid)
@@ -16771,10 +16773,6 @@
         },
         // 保存重命名
         saveRenameFile(file) {
-          if (this.rejectFileManager115Mutation()) {
-            this.cancelRenameFile(file);
-            return;
-          }
           if (!file._editing) return;
 
           const newName = file._editingName.trim();
@@ -16800,7 +16798,9 @@
               new_name: newName,
               old_name: file.file_name
             }],
-            account_index: this.fileManager.selectedAccountIndex
+            account_index: this.fileManager.selectedAccountIndex,
+            provider: this.fileManager.provider === '115' ? '115' : 'quark',
+            save_path: this.fileManager.currentFolder || 'root'
           })
             .then(response => {
               if (response.data.success) {
@@ -17109,7 +17109,6 @@
           }
         },
         deleteSelectedFilesForManager(clickedFid, clickedFname, isDir, deleteRecords = false) {
-          if (this.rejectFileManager115Mutation()) return;
           // 无选中时，删除当前点击的单个项目
           if (this.fileManager.selectedFiles.length === 0) {
             this.deleteFile({ fid: clickedFid, file_name: clickedFname, dir: isDir });
@@ -17146,7 +17145,9 @@
                 file_name: fileInfo.file_name,
                 delete_records: deleteRecords,
                 save_path: save_path,
-                account_index: this.fileManager.selectedAccountIndex
+                parent_folder_id: this.fileManager.currentFolder || '0',
+                account_index: this.fileManager.selectedAccountIndex,
+                provider: this.fileManager.provider === '115' ? '115' : 'quark'
               })
                 .then(response => {
                   return { fid: fid, success: response.data.code === 0, deleted_records: response.data.deleted_records || 0 };
@@ -17237,7 +17238,8 @@
               files,
               save_path,
               // 添加账号索引参数，使用文件整理页面选中的账号
-              account_index: this.fileManager.selectedAccountIndex
+              account_index: this.fileManager.selectedAccountIndex,
+              provider: this.fileManager.provider === '115' ? '115' : 'quark'
             });
             if (response.data.success) {
               this.showToast(`成功重命名 ${response.data.success_count || files.length} 个项目`);
@@ -17261,7 +17263,8 @@
             const response = await axios.post('/undo_rename', {
               save_path,
               // 添加账号索引参数，使用文件整理页面选中的账号
-              account_index: this.fileManager.selectedAccountIndex
+              account_index: this.fileManager.selectedAccountIndex,
+              provider: this.fileManager.provider === '115' ? '115' : 'quark'
             });
             if (response.data.success) {
               this.showToast(`成功撤销 ${response.data.success_count} 个项目重命名`);

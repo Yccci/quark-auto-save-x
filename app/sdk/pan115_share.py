@@ -418,6 +418,253 @@ def list_115_own_folder(
     return {"files": files, "paths": paths}
 
 
+_BUSY_HINTS = ("尚未执行完成", "类似任务正在处理", "操作太频繁", "请稍后再试", "稍候再试")
+_BUSY_ERRNOS = {990005, 990009, 990019, 590075, 51012}
+
+
+def _validate_entry_name(value: str, label: str = "名称") -> str:
+    name = str(value or "").strip()
+    if not name:
+        raise RuntimeError(f"{label}不能为空")
+    if any(char in name for char in "/\\"):
+        raise RuntimeError(f"{label}不能包含 / 或 \\")
+    if name in (".", ".."):
+        raise RuntimeError(f"{label}不合法")
+    if len(name) > 240:
+        raise RuntimeError(f"{label}过长")
+    return name
+
+
+def _own_parent_id(value: str) -> str:
+    parent = _own_entry_id(value)
+    return "0" if parent in ("", "root") else parent
+
+
+def _mutation_errno(result: dict):
+    if not isinstance(result, dict):
+        return None
+    for key in ("errno", "errNo", "err_no", "errcode"):
+        raw = result.get(key)
+        if raw is None or str(raw).strip() == "":
+            continue
+        try:
+            return int(float(str(raw)))
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _is_mutation_success(result: dict) -> bool:
+    if not isinstance(result, dict):
+        return False
+    if result.get("state") or result.get("success"):
+        return True
+    return _mutation_errno(result) == 0
+
+
+def _is_busy_result(result: dict) -> bool:
+    if not isinstance(result, dict):
+        return False
+    text = " ".join(str(result.get(key) or "") for key in ("error", "msg", "message", "error_msg"))
+    if any(hint in text for hint in _BUSY_HINTS):
+        return True
+    return _mutation_errno(result) in _BUSY_ERRNOS
+
+
+def _post_with_busy_retry(poster: Callable, url: str, data: dict, headers: dict, timeout: int, rate_limit_seconds: float, retry_delays=None) -> dict:
+    delays = (0, 1, 2, 4) if retry_delays is None else tuple(retry_delays)
+    last = {}
+    for delay in delays:
+        if delay:
+            time.sleep(delay)
+        _throttle(rate_limit_seconds)
+        last = poster(url, data, headers, timeout)
+        if not isinstance(last, dict):
+            raise RuntimeError("115 返回内容不是有效 JSON")
+        if _is_mutation_success(last) or not _is_busy_result(last):
+            return last
+    return last
+
+
+def _created_folder_id(result: dict) -> str:
+    sources = [result]
+    data = result.get("data") if isinstance(result, dict) else None
+    if isinstance(data, dict):
+        sources.append(data)
+    for source in sources:
+        for key in ("cid", "id", "folder_id", "file_id", "fid"):
+            value = _own_entry_id((source or {}).get(key))
+            if value and value != "0":
+                return value
+    return ""
+
+
+def create_115_folder(
+    cookie: str,
+    parent_cid: str,
+    folder_name: str,
+    rate_limit_seconds: float = 0.35,
+    http_post: Optional[Callable] = None,
+    http_get: Optional[Callable] = None,
+    retry_delays=None,
+) -> dict:
+    cookie = str(cookie or "").strip()
+    if not cookie:
+        raise RuntimeError("请先在系统配置里扫码登录 115")
+    name = _validate_entry_name(folder_name, "文件夹名称")
+    parent = _own_parent_id(parent_cid)
+    poster = http_post or _default_http_post
+    result = _post_with_busy_retry(
+        poster,
+        "https://webapi.115.com/files/add",
+        {"pid": parent, "cname": name},
+        _headers(cookie),
+        45,
+        rate_limit_seconds,
+        retry_delays,
+    )
+    folder_id = _created_folder_id(result)
+    if not folder_id:
+        listed = list_115_own_folder(cookie, parent, rate_limit_seconds, http_get)
+        for item in listed.get("files") or []:
+            if item.get("dir") and item.get("file_name") == name:
+                folder_id = item.get("fid") or ""
+                break
+    if not folder_id:
+        raise RuntimeError(_result_message(result, "新建文件夹失败"))
+    return {
+        "fid": folder_id,
+        "file_name": name,
+        "dir": True,
+        "size": 0,
+        "include_items": 0,
+        "updated_at": int(time.time() * 1000),
+    }
+
+
+def rename_115_entries(
+    cookie: str,
+    renames: Dict[str, str],
+    rate_limit_seconds: float = 0.35,
+    http_post: Optional[Callable] = None,
+    retry_delays=None,
+) -> dict:
+    cookie = str(cookie or "").strip()
+    if not cookie:
+        raise RuntimeError("请先在系统配置里扫码登录 115")
+    payload = {}
+    for raw_id, raw_name in (renames or {}).items():
+        file_id = _own_entry_id(raw_id)
+        if not file_id:
+            continue
+        payload[f"files_new_name[{file_id}]"] = _validate_entry_name(raw_name, "文件名称")
+    if not payload:
+        raise RuntimeError("没有可重命名的项目")
+    poster = http_post or _default_http_post
+    result = _post_with_busy_retry(
+        poster,
+        "https://webapi.115.com/files/batch_rename",
+        payload,
+        _headers(cookie),
+        60,
+        rate_limit_seconds,
+        retry_delays,
+    )
+    if not _is_mutation_success(result):
+        raise RuntimeError(_result_message(result, "重命名失败"))
+    return result
+
+
+def move_115_entries(
+    cookie: str,
+    file_ids: List[str],
+    target_cid: str,
+    rate_limit_seconds: float = 0.35,
+    http_post: Optional[Callable] = None,
+    retry_delays=None,
+) -> dict:
+    cookie = str(cookie or "").strip()
+    if not cookie:
+        raise RuntimeError("请先在系统配置里扫码登录 115")
+    ids = []
+    seen = set()
+    for raw_id in file_ids or []:
+        file_id = _own_entry_id(raw_id)
+        if not file_id or file_id in seen:
+            continue
+        seen.add(file_id)
+        ids.append(file_id)
+    if not ids:
+        raise RuntimeError("请选择要移动的项目")
+    target = _own_parent_id(target_cid)
+    if target in ids:
+        raise RuntimeError("不能将文件夹移动到自身")
+    payload = {"pid": target, "move_proid": str(int(time.time() * 1000))}
+    for index, file_id in enumerate(ids):
+        payload[f"fid[{index}]"] = file_id
+    poster = http_post or _default_http_post
+    result = _post_with_busy_retry(
+        poster,
+        "https://webapi.115.com/files/move",
+        payload,
+        _headers(cookie),
+        60,
+        rate_limit_seconds,
+        retry_delays,
+    )
+    if not _is_mutation_success(result):
+        raise RuntimeError(_result_message(result, "移动失败"))
+    return {"moved": len(ids), "target_cid": target}
+
+
+def delete_115_entries(
+    cookie: str,
+    file_ids: List[str],
+    parent_cid: str = "",
+    rate_limit_seconds: float = 0.35,
+    http_post: Optional[Callable] = None,
+    http_get: Optional[Callable] = None,
+    retry_delays=None,
+) -> dict:
+    cookie = str(cookie or "").strip()
+    if not cookie:
+        raise RuntimeError("请先在系统配置里扫码登录 115")
+    ids = []
+    seen = set()
+    for raw_id in file_ids or []:
+        file_id = _own_entry_id(raw_id)
+        if not file_id or file_id in seen:
+            continue
+        seen.add(file_id)
+        ids.append(file_id)
+    if not ids:
+        raise RuntimeError("请选择要删除的项目")
+    payload = {"ignore_warn": "1"}
+    parent = _own_entry_id(parent_cid)
+    if parent and parent not in ("0", "root"):
+        payload["pid"] = parent
+    for index, file_id in enumerate(ids):
+        payload[f"fid[{index}]"] = file_id
+    poster = http_post or _default_http_post
+    result = _post_with_busy_retry(
+        poster,
+        "https://webapi.115.com/rb/delete",
+        payload,
+        _headers(cookie),
+        60,
+        rate_limit_seconds,
+        retry_delays,
+    )
+    if _is_mutation_success(result):
+        return {"deleted": len(ids)}
+    if parent and parent not in ("0", "root"):
+        listed = list_115_own_folder(cookie, parent, rate_limit_seconds, http_get)
+        remaining = {str(item.get("fid") or "") for item in listed.get("files") or []}
+        if not (set(ids) & remaining):
+            return {"deleted": len(ids)}
+    raise RuntimeError(_result_message(result, "删除失败"))
+
+
 def _list_own_children(cookie: str, parent_cid: str, rate_limit_seconds: float, http_get: Callable) -> List[dict]:
     children = []
     offset = 0

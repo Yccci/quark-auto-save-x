@@ -4515,10 +4515,63 @@ def get_share_detail():
     return jsonify({"success": True, "data": share_detail})
 
 
+def _drive_provider(value):
+    return "115" if str(value or "").strip() == "115" else "quark"
+
+
+def _pan115_cookie():
+    cookie = str(config_data.get("cookie_115") or "").strip()
+    if not cookie:
+        return "", "请先在系统配置里扫码登录 115"
+    return cookie, ""
+
+
+def _pan115_rate():
+    return _clamp_115_rate_limit_seconds(config_data.get("api_115_rate_limit_seconds", 0.35))
+
+
+def _list_115_folder_for_manager(folder_id):
+    from app.sdk.pan115_share import list_115_own_folder
+    cookie, error = _pan115_cookie()
+    if error:
+        raise RuntimeError(error)
+    target = "0" if str(folder_id or "") in ("", "root", "0") else str(folder_id)
+    return list_115_own_folder(cookie, target, _pan115_rate())
+
+
 @app.route("/get_savepath_detail")
 def get_savepath_detail():
     if not is_login():
         return jsonify({"success": False, "message": "未登录"})
+
+    if _drive_provider(request.args.get("provider")) == "115":
+        try:
+            path = request.args.get("path")
+            if path:
+                from app.sdk.pan115_share import list_115_own_folder
+                cookie, error = _pan115_cookie()
+                if error:
+                    return jsonify({"success": False, "message": error})
+                parent = "0"
+                paths = []
+                if path != "/":
+                    for name in [part for part in path.split("/") if part]:
+                        listed = list_115_own_folder(cookie, parent, _pan115_rate())
+                        match = next((item for item in listed.get("files") or [] if item.get("dir") and item.get("file_name") == name), None)
+                        if not match:
+                            return jsonify({"success": False, "data": {"error": "获取fid失败"}})
+                        parent = match["fid"]
+                        paths.append({"fid": parent, "name": name})
+                listed = list_115_own_folder(cookie, parent, _pan115_rate())
+                files = listed.get("files") or []
+            else:
+                fid = request.args.get("fid", "0")
+                listed = _list_115_folder_for_manager(fid)
+                files = listed.get("files") or []
+                paths = [] if str(fid) in ("", "0", "root") else (listed.get("paths") or [])
+            return jsonify({"success": True, "data": {"list": files, "paths": paths}})
+        except Exception as exc:
+            return jsonify({"success": False, "message": str(exc) or "读取 115 目录失败"})
 
     # 获取账号索引参数
     account_index = int(request.args.get("account_index", 0))
@@ -4583,6 +4636,25 @@ def get_savepath_detail():
 def delete_file():
     if not is_login():
         return jsonify({"success": False, "message": "未登录"})
+
+    if _drive_provider(request.json.get("provider")) == "115":
+        fid = request.json.get("fid")
+        if not fid:
+            return jsonify({"success": False, "code": 1, "message": "缺失必要字段: fid"})
+        try:
+            from app.sdk.pan115_share import delete_115_entries
+            cookie, error = _pan115_cookie()
+            if error:
+                return jsonify({"success": False, "code": 1, "message": error})
+            delete_115_entries(
+                cookie,
+                [fid],
+                request.json.get("parent_folder_id") or "",
+                _pan115_rate(),
+            )
+            return jsonify({"success": True, "code": 0, "message": "删除成功"})
+        except Exception as exc:
+            return jsonify({"success": False, "code": 1, "message": str(exc) or "删除失败"})
 
     # 获取账号索引参数
     account_index = int(request.json.get("account_index", 0))
@@ -4667,6 +4739,27 @@ def delete_file():
 def move_file():
     if not is_login():
         return jsonify({"success": False, "message": "未登录"})
+
+    if _drive_provider(request.json.get("provider")) == "115":
+        file_ids = request.json.get("file_ids", [])
+        target_folder_id = request.json.get("target_folder_id")
+        if not file_ids:
+            return jsonify({"success": False, "message": "缺少文件ID列表"})
+        if target_folder_id in (None, ""):
+            return jsonify({"success": False, "message": "缺少目标文件夹ID"})
+        try:
+            from app.sdk.pan115_share import move_115_entries
+            cookie, error = _pan115_cookie()
+            if error:
+                return jsonify({"success": False, "message": error})
+            moved = move_115_entries(cookie, file_ids, target_folder_id, _pan115_rate())
+            return jsonify({
+                "success": True,
+                "message": f"成功移动 {moved.get('moved', len(file_ids))} 个项目",
+                "moved_count": moved.get("moved", len(file_ids)),
+            })
+        except Exception as exc:
+            return jsonify({"success": False, "message": str(exc) or "移动失败"})
 
     # 获取账号索引参数
     account_index = int(request.json.get("account_index", 0))
@@ -4785,6 +4878,20 @@ def create_folder():
     # 验证参数
     if not parent_folder_id:
         return jsonify({"success": False, "message": "缺少父目录ID"})
+
+    if _drive_provider(data.get("provider")) == "115":
+        try:
+            from app.sdk.pan115_share import create_115_folder
+            cookie, error = _pan115_cookie()
+            if error:
+                return jsonify({"success": False, "message": error})
+            created = create_115_folder(cookie, parent_folder_id, folder_name, _pan115_rate())
+            return jsonify({"success": True, "message": "文件夹创建成功", "data": created})
+        except Exception as exc:
+            message = str(exc) or "创建文件夹失败"
+            if any(word in message for word in ("同名", "已存在", "重复")):
+                message = "已存在同名文件夹，请修改名称后再试"
+            return jsonify({"success": False, "message": message})
 
     # 验证账号索引
     if account_index < 0 or account_index >= len(config_data["cookie"]):
@@ -6011,20 +6118,27 @@ def preview_rename():
         pattern = ".*"
 
     try:
-        # 验证账号索引
-        if account_index < 0 or account_index >= len(config_data["cookie"]):
-            return jsonify({"success": False, "message": "账号索引无效"})
+        provider = _drive_provider(request.args.get("provider"))
+        if provider == "115":
+            if folder_id == "root":
+                folder_id = "0"
+            listed = _list_115_folder_for_manager(folder_id)
+            files = listed.get("files") or []
+        else:
+            # 验证账号索引
+            if account_index < 0 or account_index >= len(config_data["cookie"]):
+                return jsonify({"success": False, "message": "账号索引无效"})
 
-        # 初始化夸克网盘客户端
-        account = Quark(config_data["cookie"][account_index], account_index)
-        
-        # 获取文件列表
-        if folder_id == "root":
-            folder_id = "0"  # 根目录的ID为0
-        
-        files = account.ls_dir(folder_id)
-        if isinstance(files, dict) and files.get("error"):
-            return jsonify({"success": False, "message": f"获取文件列表失败: {files.get('error', '未知错误')}"})
+            # 初始化夸克网盘客户端
+            account = Quark(config_data["cookie"][account_index], account_index)
+            
+            # 获取文件列表
+            if folder_id == "root":
+                folder_id = "0"  # 根目录的ID为0
+            
+            files = account.ls_dir(folder_id)
+            if isinstance(files, dict) and files.get("error"):
+                return jsonify({"success": False, "message": f"获取文件列表失败: {files.get('error', '未知错误')}"})
         
         # 使用高级过滤函数过滤文件
         filtered_files = advanced_filter_files(files, filterwords)
@@ -6208,12 +6322,20 @@ def batch_rename():
         return jsonify({"success": False, "message": "没有文件需要重命名"})
 
     try:
-        # 验证账号索引
-        if account_index < 0 or account_index >= len(config_data["cookie"]):
-            return jsonify({"success": False, "message": "账号索引无效"})
+        provider = _drive_provider(data.get("provider"))
+        pan115_cookie = ""
+        account = None
+        if provider == "115":
+            pan115_cookie, error = _pan115_cookie()
+            if error:
+                return jsonify({"success": False, "message": error})
+        else:
+            # 验证账号索引
+            if account_index < 0 or account_index >= len(config_data["cookie"]):
+                return jsonify({"success": False, "message": "账号索引无效"})
 
-        # 初始化夸克网盘客户端
-        account = Quark(config_data["cookie"][account_index], account_index)
+            # 初始化夸克网盘客户端
+            account = Quark(config_data["cookie"][account_index], account_index)
         
         # 批量重命名
         success_count = 0
@@ -6226,7 +6348,12 @@ def batch_rename():
             original_name = file_item.get("old_name") or ""
             if file_id and new_name:
                 try:
-                    result = account.rename(file_id, new_name)
+                    if provider == "115":
+                        from app.sdk.pan115_share import rename_115_entries
+                        rename_115_entries(pan115_cookie, {file_id: new_name}, _pan115_rate())
+                        result = {"code": 0}
+                    else:
+                        result = account.rename(file_id, new_name)
                     if result.get("code") == 0:
                         success_count += 1
                         # 记录重命名
@@ -6283,11 +6410,19 @@ def undo_rename():
         return jsonify({"success": False, "message": "缺少目录参数"})
 
     try:
-        # 验证账号索引
-        if account_index < 0 or account_index >= len(config_data["cookie"]):
-            return jsonify({"success": False, "message": "账号索引无效"})
+        provider = _drive_provider(data.get("provider"))
+        pan115_cookie = ""
+        account = None
+        if provider == "115":
+            pan115_cookie, error = _pan115_cookie()
+            if error:
+                return jsonify({"success": False, "message": error})
+        else:
+            # 验证账号索引
+            if account_index < 0 or account_index >= len(config_data["cookie"]):
+                return jsonify({"success": False, "message": "账号索引无效"})
 
-        account = Quark(config_data["cookie"][account_index], account_index)
+            account = Quark(config_data["cookie"][account_index], account_index)
         # 查询该目录下最近一次重命名（按transfer_time分组，task_name=rename）
         records = record_db.get_records_by_save_path(save_path)
         rename_records = [r for r in records if r["task_name"] == "rename"]
@@ -6303,7 +6438,12 @@ def undo_rename():
             file_id = rec["file_id"]
             old_name = rec["original_name"]
             try:
-                result = account.rename(file_id, old_name)
+                if provider == "115":
+                    from app.sdk.pan115_share import rename_115_entries
+                    rename_115_entries(pan115_cookie, {file_id: old_name}, _pan115_rate())
+                    result = {"code": 0}
+                else:
+                    result = account.rename(file_id, old_name)
                 if result.get("code") == 0:
                     success_count += 1
                     deleted_ids.append(rec["id"])
