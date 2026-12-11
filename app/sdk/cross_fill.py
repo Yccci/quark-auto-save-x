@@ -21,7 +21,9 @@ DEFAULT_MAX_FILES = 0
 DEFAULT_DOWNLOAD_PARALLEL = 4
 DEFAULT_DOWNLOAD_FILES = 1
 DEFAULT_BACKOFF_SECONDS = 300
-SEGMENT_BYTES = 128 * 1024 * 1024
+SEGMENT_BYTES = 10 * 1024 * 1024
+PART_RETRIES = 3
+READ_BUFFER = 64 * 1024
 QUARK_CLIENT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) quark-cloud-drive/3.14.2 Chrome/112.0.5615.165 "
@@ -493,6 +495,7 @@ def _download_headers(cookie):
         "Cookie": cookie,
         "User-Agent": QUARK_CLIENT_UA,
         "Referer": "https://pan.quark.cn/",
+        "Accept-Encoding": "identity",
     }
 
 
@@ -522,29 +525,82 @@ def _download_session(parallel):
     return session
 
 
-def _write_range(url, headers, start, end, dest, http, cancel_check=None, on_bytes=None):
+def _body_chunks(response):
+    """按 OpenList CopyWithBuffer 的 64KB 从连接里读。整段收齐再写盘。"""
+    raw = getattr(response, "raw", None)
+    if raw is not None and hasattr(raw, "read"):
+        try:
+            raw.decode_content = False
+        except Exception:
+            pass
+        while True:
+            chunk = raw.read(READ_BUFFER)
+            if not chunk:
+                break
+            yield chunk
+        return
+    for chunk in response.iter_content(READ_BUFFER):
+        if chunk:
+            yield chunk
+
+
+def _read_exact(response, expected, cancel_check):
+    buf = bytearray()
+    for chunk in _body_chunks(response):
+        if cancel_check and cancel_check():
+            raise RuntimeError("已取消")
+        need = expected - len(buf)
+        if len(chunk) > need:
+            chunk = chunk[:need]
+        buf.extend(chunk)
+        if len(buf) >= expected:
+            break
+    return buf
+
+
+def _pwrite_all(fd, payload, offset):
+    view = memoryview(payload)
+    while view:
+        wrote = os.pwrite(fd, view, offset)
+        if wrote <= 0:
+            raise RuntimeError("夸克下载写入失败")
+        view = view[wrote:]
+        offset += wrote
+
+
+def _write_range_once(url, headers, start, end, fd, http, cancel_check):
     request_headers = dict(headers)
     request_headers["Range"] = f"bytes={start}-{end}"
     expected = end - start + 1
-    written = 0
     with http.get(url, headers=request_headers, timeout=(20, 120), stream=True) as response:
         if response.status_code not in (200, 206):
             raise RuntimeError(f"夸克下载失败（HTTP {response.status_code}）")
         if response.status_code == 200 and start != 0:
             raise RuntimeError("夸克下载没有按分段返回")
-        with open(dest, "r+b") as handle:
-            handle.seek(start)
-            for chunk in response.iter_content(256 * 1024):
-                if cancel_check and cancel_check():
-                    raise RuntimeError("已取消")
-                if not chunk:
-                    continue
-                handle.write(chunk)
-                written += len(chunk)
-                if on_bytes:
-                    on_bytes(len(chunk))
-    if response.status_code == 206 and written != expected:
-        raise RuntimeError("夸克下载分段不完整")
+        body = _read_exact(response, expected, cancel_check)
+        if len(body) != expected:
+            raise RuntimeError("夸克下载分段不完整")
+        _pwrite_all(fd, body, start)
+
+
+def _write_range(url, headers, start, end, fd, http, cancel_check=None, on_bytes=None):
+    """一段失败最多再试 3 次，和 OpenList 的分片重试次数一样。进度只在这段写完后计一次。"""
+    error = None
+    for attempt in range(PART_RETRIES + 1):
+        try:
+            _write_range_once(url, headers, start, end, fd, http, cancel_check)
+            if on_bytes:
+                on_bytes(end - start + 1)
+            return
+        except RuntimeError as exc:
+            if "已取消" in str(exc):
+                raise
+            error = exc
+            if attempt >= PART_RETRIES:
+                raise
+            time.sleep(0.2 * (attempt + 1))
+    if error:
+        raise error
 
 
 def format_speed(bytes_per_second):
@@ -632,6 +688,7 @@ def _download_with_sender(url, sender, headers, dest, size, workers, progress, c
 
     with open(dest, "wb") as handle:
         handle.truncate(total)
+    fd = os.open(dest, os.O_RDWR)
     ranges = []
     start = 0
     while start < total:
@@ -658,17 +715,20 @@ def _download_with_sender(url, sender, headers, dest, size, workers, progress, c
         if cancel_check and cancel_check():
             raise RuntimeError("已取消")
         begin, end = pair
-        _write_range(url, headers, begin, end, dest, sender, cancel_check, add_bytes)
+        _write_range(url, headers, begin, end, fd, sender, cancel_check, add_bytes)
 
-    if workers == 1:
-        for pair in ranges:
-            one(pair)
-    else:
-        from concurrent.futures import ThreadPoolExecutor, as_completed
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(one, pair) for pair in ranges]
-            for future in as_completed(futures):
-                future.result()
+    try:
+        if workers == 1:
+            for pair in ranges:
+                one(pair)
+        else:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(one, pair) for pair in ranges]
+                for future in as_completed(futures):
+                    future.result()
+    finally:
+        os.close(fd)
     return {"sha1": _hash_file(dest), "size": total}
 
 

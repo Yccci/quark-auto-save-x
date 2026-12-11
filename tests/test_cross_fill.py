@@ -110,6 +110,40 @@ class CrossFillTests(unittest.TestCase):
             with open(dest, "rb") as handle:
                 self.assertEqual(handle.read(), b"abcd")
 
+    def test_download_assembles_ten_megabyte_style_parts(self):
+        class Response:
+            def __init__(self, start):
+                self.status_code = 206
+                self._body = bytes(range(start, start + 4))
+
+            def iter_content(self, _size):
+                yield self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        class Http:
+            def __init__(self):
+                self.ranges = []
+
+            def get(self, url, headers=None, timeout=None, stream=None):
+                spec = headers["Range"]
+                start = int(spec.split("=", 1)[1].split("-", 1)[0])
+                self.ranges.append(spec)
+                return Response(start)
+
+        http = Http()
+        with patch("app.sdk.cross_fill.SEGMENT_BYTES", 4):
+            with tempfile.TemporaryDirectory() as directory:
+                dest = os.path.join(directory, "a.part")
+                download_to_file("https://cdn.example/video", "cookie", dest, size=8, parallel=2, http=http)
+                with open(dest, "rb") as handle:
+                    self.assertEqual(handle.read(), bytes(range(8)))
+        self.assertCountEqual(http.ranges, ["bytes=0-3", "bytes=4-7"])
+
     def test_speed_text_uses_recent_bytes(self):
         self.assertEqual(format_speed(0), "")
         self.assertEqual(format_speed(512), "512 B/s")
