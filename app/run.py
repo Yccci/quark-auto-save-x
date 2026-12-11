@@ -4498,10 +4498,28 @@ def tmdb_detail():
         tmdb_id = int(request.args.get("tmdb_id") or 0)
     except (TypeError, ValueError):
         tmdb_id = 0
-    binding, reason = get_tmdb_binding(config_data, tmdb_id, request.args.get("media_type", "tv"))
+    include_schedule = str(request.args.get("schedule", "1")).lower() not in ("0", "false", "no")
+    binding, reason = get_tmdb_binding(
+        config_data, tmdb_id, request.args.get("media_type", "tv"), include_schedule=include_schedule
+    )
     if not binding:
         return jsonify({"success": False, "message": reason or "未读取到 TMDB 详情"})
     return jsonify({"success": True, "binding": binding})
+
+
+@app.route("/tmdb/air_weekdays")
+def tmdb_air_weekdays():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    from sdk.tmdb_naming import get_tmdb_air_schedule
+    try:
+        tmdb_id = int(request.args.get("tmdb_id") or 0)
+    except (TypeError, ValueError):
+        tmdb_id = 0
+    schedule, reason = get_tmdb_air_schedule(config_data, tmdb_id, request.args.get("media_type", "tv"))
+    if not schedule:
+        return jsonify({"success": False, "message": reason or "未读取到播出周期"})
+    return jsonify({"success": True, **schedule})
 
 
 @app.route("/get_share_detail", methods=["GET", "POST"])

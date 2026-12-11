@@ -2,6 +2,7 @@ import unittest
 from datetime import date
 
 from app.sdk.air_schedule import air_weekdays_for_binding, decide_auto_schedule, infer_weekdays_from_dates, is_show_ended
+from app.sdk.tmdb_naming import _binding_schedule
 
 
 class AirScheduleTests(unittest.TestCase):
@@ -69,6 +70,26 @@ class AirScheduleTests(unittest.TestCase):
         self.assertTrue(monday["run"])
         self.assertIsNone(monday["weekdays"])
         self.assertFalse(tuesday["run"])
+
+    def test_binding_schedule_skips_episode_fetch_until_requested(self):
+        class Service:
+            def map_show_status_cn(self, status):
+                return "连载中" if status == "Returning Series" else status
+
+            def get_tv_show_episode_air_dates(self, tmdb_id, season_number):
+                raise AssertionError("should not fetch episodes before the background request")
+
+        details = {"status": "Returning Series", "seasons": [{"season_number": 1}]}
+        pending = _binding_schedule(Service(), 1, "tv", details, fetch_dates=False)
+        self.assertFalse(pending["show_ended"])
+        self.assertIsNone(pending["air_weekdays"])
+
+        class Dated(Service):
+            def get_tv_show_episode_air_dates(self, tmdb_id, season_number):
+                return [{"episode_number": 1, "air_date": "2026-12-07"}, {"episode_number": 2, "air_date": "2026-12-14"}]
+
+        ready = _binding_schedule(Dated(), 1, "tv", details, fetch_dates=True)
+        self.assertEqual(ready["air_weekdays"], [1])
 
 
 if __name__ == "__main__":

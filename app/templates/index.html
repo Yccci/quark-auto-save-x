@@ -13358,7 +13358,7 @@
         selectTmdbBind(item) {
           if (!item) return;
           this.tmdbBind.hint = '正在读取详情…';
-          axios.get('/tmdb/detail', { params: { tmdb_id: item.id, media_type: item.media_type } }).then(response => {
+          axios.get('/tmdb/detail', { params: { tmdb_id: item.id, media_type: item.media_type, schedule: 0 } }).then(response => {
             if (!response.data || !response.data.success) {
               this.tmdbBind.hint = (response.data && response.data.message) || '读取详情失败';
               return;
@@ -13366,14 +13366,15 @@
             const task = this.tmdbBindTarget();
             if (!task) return;
             const binding = response.data.binding || {};
-            this.applyTmdbBinding(task, binding);
+            this.applyTmdbBinding(task, binding, { deferWeekdays: true });
             $('#tmdbBindModal').modal('hide');
             if (typeof this.showToast === 'function') this.showToast('已绑定 ' + (binding.tmdb_title || item.title || ''));
+            this.scheduleBindingAirWeekdays(task, binding);
           }).catch(() => {
             this.tmdbBind.hint = '读取详情失败';
           });
         },
-        applyTmdbBinding(task, binding) {
+        applyTmdbBinding(task, binding, options) {
           const title = binding.tmdb_title || '';
           const year = binding.tmdb_year || '';
           const folder = year ? `${title} (${year})` : title;
@@ -13396,7 +13397,25 @@
           task.savepath = built || (folder ? `/${folder}` : task.savepath);
           if (preset && preset.keyword) this.rememberSavePathPreset(task, preset.keyword);
           this.setNamingMode(task, 'tmdb');
-          this.applyBindingAirWeekdays(task, binding);
+          if (!(options && options.deferWeekdays)) this.applyBindingAirWeekdays(task, binding);
+        },
+        scheduleBindingAirWeekdays(task, binding) {
+          if (!task || task === this.fileManager || !binding) return;
+          const tmdbId = binding.tmdb_id;
+          const mediaType = binding.tmdb_media_type || task.tmdb_media_type || 'tv';
+          const apply = (payload) => {
+            if (String(task.tmdb_id) !== String(tmdbId)) return;
+            this.applyBindingAirWeekdays(task, payload);
+          };
+          if (Array.isArray(binding.air_weekdays)) {
+            setTimeout(() => apply(binding), 0);
+            return;
+          }
+          if (mediaType !== 'tv') return;
+          axios.get('/tmdb/air_weekdays', { params: { tmdb_id: tmdbId, media_type: mediaType } }).then(response => {
+            if (!response.data || !response.data.success) return;
+            apply(response.data);
+          }).catch(() => {});
         },
         applyBindingAirWeekdays(task, binding) {
           if (!task || task === this.fileManager || !binding) return;

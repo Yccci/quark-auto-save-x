@@ -230,7 +230,7 @@ def _recent_season_air_dates(service, tmdb_id, details):
     return []
 
 
-def _binding_schedule(service, tmdb_id, kind, details):
+def _binding_schedule(service, tmdb_id, kind, details, fetch_dates=True):
     from app.sdk.air_schedule import air_weekdays_for_binding, is_show_ended
 
     raw = str((details or {}).get("status") or "")
@@ -240,9 +240,9 @@ def _binding_schedule(service, tmdb_id, kind, details):
     except Exception:
         mapped = raw
     ended = is_show_ended(raw) or is_show_ended(mapped)
-    if kind != "tv":
+    if kind != "tv" or ended or not fetch_dates:
         return {"show_status": mapped or raw, "show_ended": ended, "air_weekdays": [] if ended else None}
-    dates = [] if ended else _recent_season_air_dates(service, tmdb_id, details)
+    dates = _recent_season_air_dates(service, tmdb_id, details)
     return {
         "show_status": mapped or raw,
         "show_ended": ended,
@@ -250,7 +250,22 @@ def _binding_schedule(service, tmdb_id, kind, details):
     }
 
 
-def get_tmdb_binding(config: Optional[dict], tmdb_id: int, media_type: str) -> Tuple[Optional[dict], str]:
+def get_tmdb_air_schedule(config: Optional[dict], tmdb_id: int, media_type: str) -> Tuple[Optional[dict], str]:
+    reason = unavailable_reason(config)
+    if reason:
+        return None, reason
+    service = build_tmdb_service(config)
+    if not service or tmdb_id <= 0:
+        return None, "未配置 TMDB API 密钥"
+    kind = "movie" if media_type == "movie" else "tv"
+    if kind == "tv":
+        details = service.get_tv_show_details(tmdb_id) or {}
+    else:
+        details = service.get_movie_details(tmdb_id) or {}
+    return _binding_schedule(service, tmdb_id, kind, details, fetch_dates=True), ""
+
+
+def get_tmdb_binding(config: Optional[dict], tmdb_id: int, media_type: str, include_schedule: bool = True) -> Tuple[Optional[dict], str]:
     reason = unavailable_reason(config)
     if reason:
         return None, reason
@@ -287,7 +302,7 @@ def get_tmdb_binding(config: Optional[dict], tmdb_id: int, media_type: str) -> T
     title = sanitize_media_name(title)
     if not title:
         return None, "未读取到 TMDB 标题"
-    schedule = _binding_schedule(service, tmdb_id, kind, details)
+    schedule = _binding_schedule(service, tmdb_id, kind, details, fetch_dates=include_schedule)
     return {
         "tmdb_id": tmdb_id,
         "tmdb_media_type": kind,
