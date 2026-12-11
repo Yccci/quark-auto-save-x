@@ -13290,7 +13290,7 @@
           this.tmdbBind.results = [];
           this.tmdbBind.hint = '';
           this.tmdbBind.loading = false;
-          $('#tmdbBindModal').modal('show');
+          this.showTmdbBindModal();
           if (this.tmdbBind.keyword) this.searchTmdbBind();
         },
         openTmdbBind(index, task) {
@@ -13304,8 +13304,24 @@
           this.tmdbBind.year = yearMatch ? yearMatch[0] : '';
           this.tmdbBind.results = [];
           this.tmdbBind.hint = '';
-          $('#tmdbBindModal').modal('show');
+          this.showTmdbBindModal();
           if (this.tmdbBind.keyword) this.searchTmdbBind();
+        },
+        showTmdbBindModal() {
+          const bindModal = document.getElementById('tmdbBindModal');
+          const createTaskModal = document.getElementById('createTaskModal');
+          const createOpen = createTaskModal && createTaskModal.classList.contains('show');
+          if (bindModal) bindModal.style.zIndex = createOpen ? '1060' : '';
+          $('#tmdbBindModal').modal('show');
+          if (!createOpen) return;
+          setTimeout(() => {
+            const backdrop = document.querySelector('.modal-backdrop:last-child');
+            if (backdrop) backdrop.style.zIndex = '1055';
+            if (createTaskModal.classList.contains('show')) {
+              document.body.classList.add('modal-open');
+              document.body.style.overflow = 'hidden';
+            }
+          }, 50);
         },
         searchTmdbBind() {
           const query = String(this.tmdbBind.keyword || '').trim();
@@ -18618,6 +18634,16 @@
         document.addEventListener('click', this.handleOutsideClick);
         document.addEventListener('click', this.handleModalOutsideClick);
         document.addEventListener('click', this.handleFileManagerOutsideClick);
+
+        $('#tmdbBindModal').on('hidden.bs.modal', () => {
+          const bindModal = document.getElementById('tmdbBindModal');
+          if (bindModal) bindModal.style.zIndex = '';
+          const createTaskModal = document.getElementById('createTaskModal');
+          if (createTaskModal && createTaskModal.classList.contains('show')) {
+            document.body.classList.add('modal-open');
+            document.body.style.overflow = 'hidden';
+          }
+        });
         
         // 添加模态框关闭事件监听
         $('#fileSelectModal').on('hidden.bs.modal', () => {

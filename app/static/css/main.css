@@ -6328,6 +6328,11 @@ body .selectable-files tr.selected-file:has([style*="white-space: normal"]) .fil
 }
 
 /* --------------- 模态框层级管理 --------------- */
+/* 绑定 TMDB 写在创建任务前面，同层级时会被创建窗口盖住 */
+#tmdbBindModal.show {
+  z-index: 1060 !important;
+}
+
 /* 当从创建任务模态框中打开文件选择模态框时，确保文件选择模态框显示在上层 */
 #createTaskModal.show ~ #fileSelectModal {
   z-index: 1060 !important;
