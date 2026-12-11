@@ -36,7 +36,7 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(settings["tmp_path"], "/app/Tmp")
         self.assertEqual(settings["max_files"], 0)
         self.assertEqual(cross_fill_settings({"cross_fill_max_files": 1})["max_files"], 0)
-        self.assertEqual(settings["download_parallel"], 1)
+        self.assertEqual(settings["download_parallel"], 4)
         self.assertEqual(settings["file_interval_seconds"], 15)
         tight = cross_fill_settings({
             "cross_fill_max_files": 99,
@@ -47,6 +47,7 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(tight["max_files"], 99)
         self.assertEqual(tight["file_interval_seconds"], 5)
         self.assertEqual(tight["download_parallel"], 1)
+        self.assertEqual(cross_fill_settings({"cross_fill_download_parallel": 99})["download_parallel"], 8)
         self.assertEqual(tight["backoff_seconds"], 30)
 
     def test_transfer_controls_clear_stop_start_and_delete(self):

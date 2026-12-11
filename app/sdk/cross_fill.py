@@ -18,7 +18,7 @@ from .pan115_upload import UploadFailed, UploadRateLimited, upload_file
 DEFAULT_TMP_PATH = "/app/Tmp"
 DEFAULT_INTERVAL_SECONDS = 15
 DEFAULT_MAX_FILES = 0
-DEFAULT_DOWNLOAD_PARALLEL = 1
+DEFAULT_DOWNLOAD_PARALLEL = 4
 DEFAULT_BACKOFF_SECONDS = 300
 SEGMENT_BYTES = 16 * 1024 * 1024
 QUARK_CLIENT_UA = (
@@ -54,7 +54,7 @@ def cross_fill_settings(config):
         "tmp_path": path,
         "file_interval_seconds": _clamp_int(data.get("cross_fill_file_interval_seconds"), DEFAULT_INTERVAL_SECONDS, 5, 600),
         "max_files": _cross_fill_max_files(data.get("cross_fill_max_files")),
-        "download_parallel": _clamp_int(data.get("cross_fill_download_parallel"), DEFAULT_DOWNLOAD_PARALLEL, 1, 3),
+        "download_parallel": _clamp_int(data.get("cross_fill_download_parallel"), DEFAULT_DOWNLOAD_PARALLEL, 1, 8),
         "backoff_seconds": _clamp_int(data.get("cross_fill_backoff_seconds"), DEFAULT_BACKOFF_SECONDS, 30, 3600),
     }
 
@@ -508,21 +508,39 @@ def _discover_size(url, headers, http):
     return 0
 
 
-def _write_range(url, headers, start, end, dest, http):
+def _download_session(parallel):
+    """复用连接。以前每下一段都重新握手，单文件会被拖慢。"""
+    session = requests.Session()
+    pool = max(4, int(parallel or 1))
+    adapter = requests.adapters.HTTPAdapter(pool_connections=pool, pool_maxsize=pool)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
+
+
+def _write_range(url, headers, start, end, dest, http, cancel_check=None, on_bytes=None):
     request_headers = dict(headers)
     request_headers["Range"] = f"bytes={start}-{end}"
-    response = http.get(url, headers=request_headers, timeout=300)
-    if response.status_code not in (200, 206):
-        raise RuntimeError(f"夸克下载失败（HTTP {response.status_code}）")
-    if response.status_code == 200 and start != 0:
-        raise RuntimeError("夸克下载没有按分段返回")
-    data = response.content
     expected = end - start + 1
-    if response.status_code == 206 and len(data) != expected:
+    written = 0
+    with http.get(url, headers=request_headers, timeout=(20, 120), stream=True) as response:
+        if response.status_code not in (200, 206):
+            raise RuntimeError(f"夸克下载失败（HTTP {response.status_code}）")
+        if response.status_code == 200 and start != 0:
+            raise RuntimeError("夸克下载没有按分段返回")
+        with open(dest, "r+b") as handle:
+            handle.seek(start)
+            for chunk in response.iter_content(256 * 1024):
+                if cancel_check and cancel_check():
+                    raise RuntimeError("已取消")
+                if not chunk:
+                    continue
+                handle.write(chunk)
+                written += len(chunk)
+                if on_bytes:
+                    on_bytes(len(chunk))
+    if response.status_code == 206 and written != expected:
         raise RuntimeError("夸克下载分段不完整")
-    with open(dest, "r+b") as handle:
-        handle.seek(start)
-        handle.write(data)
 
 
 def format_speed(bytes_per_second):
@@ -572,8 +590,18 @@ class _SpeedMeter:
 
 
 def download_to_file(url, cookie, dest, size=0, parallel=1, progress=None, cancel_check=None, http=None):
-    sender = http or requests
+    workers = max(1, min(int(parallel or 1), 8))
+    own_session = http is None
+    sender = http or _download_session(workers)
     headers = _download_headers(cookie)
+    try:
+        return _download_with_sender(sender, headers, dest, size, workers, progress, cancel_check)
+    finally:
+        if own_session:
+            sender.close()
+
+
+def _download_with_sender(sender, headers, dest, size, workers, progress, cancel_check):
     total = int(size or 0)
     if total <= 0:
         total = _discover_size(url, headers, sender)
@@ -606,20 +634,27 @@ def download_to_file(url, cookie, dest, size=0, parallel=1, progress=None, cance
         end = min(start + SEGMENT_BYTES, total) - 1
         ranges.append((start, end))
         start = end + 1
-    workers = max(1, min(int(parallel or 1), 3))
     done = {"bytes": 0}
     lock = threading.Lock()
+    last_emit = {"at": 0.0}
+
+    def add_bytes(count):
+        emit = None
+        with lock:
+            done["bytes"] += int(count or 0)
+            current = done["bytes"]
+            now = time.monotonic()
+            if progress and (current >= total or now - last_emit["at"] >= 0.4):
+                last_emit["at"] = now
+                emit = current
+        if emit is not None:
+            progress(emit, total)
 
     def one(pair):
         if cancel_check and cancel_check():
             raise RuntimeError("已取消")
         begin, end = pair
-        _write_range(url, headers, begin, end, dest, sender)
-        with lock:
-            done["bytes"] += end - begin + 1
-            current = done["bytes"]
-        if progress:
-            progress(current, total)
+        _write_range(url, headers, begin, end, dest, sender, cancel_check, add_bytes)
 
     if workers == 1:
         for pair in ranges:
