@@ -17,7 +17,7 @@ from .pan115_upload import UploadFailed, UploadRateLimited, upload_file
 
 DEFAULT_TMP_PATH = "/app/Tmp"
 DEFAULT_INTERVAL_SECONDS = 15
-DEFAULT_MAX_FILES = 1
+DEFAULT_MAX_FILES = 0
 DEFAULT_DOWNLOAD_PARALLEL = 1
 DEFAULT_BACKOFF_SECONDS = 300
 SEGMENT_BYTES = 16 * 1024 * 1024
@@ -53,7 +53,7 @@ def cross_fill_settings(config):
     return {
         "tmp_path": path,
         "file_interval_seconds": _clamp_int(data.get("cross_fill_file_interval_seconds"), DEFAULT_INTERVAL_SECONDS, 5, 600),
-        "max_files": _clamp_int(data.get("cross_fill_max_files"), DEFAULT_MAX_FILES, 1, 5),
+        "max_files": _cross_fill_max_files(data.get("cross_fill_max_files")),
         "download_parallel": _clamp_int(data.get("cross_fill_download_parallel"), DEFAULT_DOWNLOAD_PARALLEL, 1, 3),
         "backoff_seconds": _clamp_int(data.get("cross_fill_backoff_seconds"), DEFAULT_BACKOFF_SECONDS, 30, 3600),
     }
@@ -79,8 +79,17 @@ def task_wants_cross_fill(task):
     return bool(task.get("cross_fill"))
 
 
+def _cross_fill_max_files(value):
+    """0 表示不限制。旧默认 1 会让一整季每轮只补一集，这里也当成不限制。"""
+    if value in (None, "", 0, "0", 1, "1"):
+        return 0
+    return _clamp_int(value, 0, 0, 100)
+
+
 def limit_cross_fill_files(chosen, max_files):
-    count = _clamp_int(max_files, DEFAULT_MAX_FILES, 1, 5)
+    count = _cross_fill_max_files(max_files)
+    if count <= 0:
+        return list(chosen or [])
     return list(chosen or [])[:count]
 
 

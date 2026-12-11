@@ -32,7 +32,8 @@ class CrossFillTests(unittest.TestCase):
     def test_settings_are_clamped(self):
         settings = cross_fill_settings({})
         self.assertEqual(settings["tmp_path"], "/app/Tmp")
-        self.assertEqual(settings["max_files"], 1)
+        self.assertEqual(settings["max_files"], 0)
+        self.assertEqual(cross_fill_settings({"cross_fill_max_files": 1})["max_files"], 0)
         self.assertEqual(settings["download_parallel"], 1)
         self.assertEqual(settings["file_interval_seconds"], 15)
         tight = cross_fill_settings({
@@ -41,14 +42,16 @@ class CrossFillTests(unittest.TestCase):
             "cross_fill_download_parallel": 0,
             "cross_fill_backoff_seconds": 1,
         })
-        self.assertEqual(tight["max_files"], 5)
+        self.assertEqual(tight["max_files"], 99)
         self.assertEqual(tight["file_interval_seconds"], 5)
         self.assertEqual(tight["download_parallel"], 1)
         self.assertEqual(tight["backoff_seconds"], 30)
 
     def test_only_limited_files_are_kept(self):
         chosen = [{"file_name": str(index)} for index in range(4)]
-        self.assertEqual(len(limit_cross_fill_files(chosen, 1)), 1)
+        self.assertEqual(len(limit_cross_fill_files(chosen, 0)), 4)
+        self.assertEqual(len(limit_cross_fill_files(chosen, 1)), 4)
+        self.assertEqual(len(limit_cross_fill_files(chosen, 2)), 2)
 
     def test_space_report_counts_files_in_directory(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -220,16 +223,45 @@ class CrossFillTests(unittest.TestCase):
                 {"file_name": "Show.S01E02.mkv"},
             ],
             ["哥特萝莉侦探事件簿 (2011) - S01E01.mp4"],
-            missing_count=3,
+            missing_count=2,
             max_files=1,
         )
         text = "\n".join(lines)
-        self.assertIn("认不出集数 2 个", text)
+        self.assertIn("115 已有同集，跳过 1 个", text)
+        self.assertIn("GOSICK 01.mp4", text)
+        self.assertIn("S01E01", text)
+        self.assertIn("识别为缺集 2 个", text)
         self.assertIn("GOSICK 09.mp4", text)
-        self.assertIn("识别为缺集 1 个", text)
+        self.assertIn("S01E09", text)
         self.assertIn("S01E02", text)
-        self.assertIn("单次最多 1 个，缺 3 个，本轮只补 1 个", text)
+        self.assertNotIn("认不出集数", text)
+        self.assertIn("单次最多 1 个，缺 2 个，本轮只补 1 个", text)
         self.assertIn("115 文件名示例", text)
+
+    def test_gosick_style_names_collapse_to_one_episode_and_prefer_4k(self):
+        from app.sdk.pan115_share import choose_files_to_receive, episode_key, is_cross_fill_media
+
+        self.assertEqual(episode_key("GOSICK 03.mp4"), "S01E03")
+        self.assertEqual(episode_key("[Ygm] GOSICK [03][Ma10p_2160p][x265_flac_ass].mkv"), "S01E03")
+        self.assertFalse(is_cross_fill_media("[Ygm] GOSICK [NCED02][Ma10p_2160p][x265_flac].mkv"))
+        self.assertFalse(is_cross_fill_media("GOSICK 03.ass"))
+        media = [
+            item for item in [
+                {"file_name": "GOSICK 03.mp4", "size": 800},
+                {"file_name": "[Ygm] GOSICK [03][Ma10p_2160p][x265_flac_ass].mkv", "size": 2000},
+                {"file_name": "[Ygm] GOSICK [NCED02][Ma10p_2160p][x265_flac].mkv", "size": 100},
+                {"file_name": "GOSICK 03.ass", "size": 1},
+                {"file_name": "GOSICK 10.mp4", "size": 800},
+            ] if is_cross_fill_media(item["file_name"])
+        ]
+        chosen = choose_files_to_receive(media, [], quality_priority="ultra")
+        self.assertEqual(
+            [item["file_name"] for item in chosen],
+            [
+                "[Ygm] GOSICK [03][Ma10p_2160p][x265_flac_ass].mkv",
+                "GOSICK 10.mp4",
+            ],
+        )
 
     def test_season_folder_episode_matches_existing_tmdb_name(self):
         from app.sdk.pan115_share import _name_for_identity, choose_files_to_receive

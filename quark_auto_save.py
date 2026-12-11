@@ -6095,6 +6095,7 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             describe_cross_fill_choice,
             ensure_115_save_dir,
             file_allowed_by_tmdb,
+            is_cross_fill_media,
             list_115_own_filenames,
         )
     except ImportError:
@@ -6111,6 +6112,7 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             describe_cross_fill_choice,
             ensure_115_save_dir,
             file_allowed_by_tmdb,
+            is_cross_fill_media,
             list_115_own_filenames,
         )
     if not task_wants_cross_fill(task):
@@ -6175,6 +6177,14 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
                 print(f"按 TMDB 集数跳过 {skipped} 个文件")
         if task.get("use_tmdb_naming"):
             print("命名规则: TMDB自动命名")
+        before_media = len(candidates)
+        candidates = [
+            item for item in candidates
+            if item.get("dir") or is_cross_fill_media(item.get("file_name") or "")
+        ]
+        skipped_extra = before_media - len(candidates)
+        if skipped_extra:
+            print(f"跳过字幕、图片和特典 {skipped_extra} 个")
         dest_cid = ensure_115_save_dir(cookie, task.get("savepath") or "", rate)
         existing = list_115_own_filenames(cookie, dest_cid, rate)
         chosen = choose_files_to_receive(

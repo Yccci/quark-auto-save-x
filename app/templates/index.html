@@ -588,9 +588,9 @@
                   </div>
                 </div>
                 <div class="col-md-3 mb-2">
-                  <div class="input-group" title="每个 115 任务一轮最多从夸克补几个文件。默认 1，避免连续上传">
+                  <div class="input-group" title="0 表示把缺的集全部加入传输队列，后台仍按文件间隔逐个上传。填 2 及以上才限制这一轮的数量">
                     <div class="input-group-prepend"><span class="input-group-text">单次最多</span></div>
-                    <input type="number" class="form-control no-spinner" min="1" max="5" step="1" v-model.number="formData.cross_fill_max_files">
+                    <input type="number" class="form-control no-spinner" min="0" max="100" step="1" v-model.number="formData.cross_fill_max_files">
                     <div class="input-group-append"><span class="input-group-text">个</span></div>
                   </div>
                 </div>
@@ -608,7 +608,7 @@
                   </div>
                 </div>
               </div>
-              <div class="text-muted" style="font-size: 0.85rem;">默认一次只补 1 个文件，文件之间至少隔 15 秒，下载并发为 1。115 返回限流后暂停 300 秒。临时文件在任务结束时删除。</div>
+              <div class="text-muted" style="font-size: 0.85rem;">默认把缺集全部加入队列，后台一次传一个，文件之间至少隔 15 秒。单次最多填 0 表示不限制。115 返回限流后暂停 300 秒。临时文件传完即删。</div>
             </div>
 
             <div class="row title" title="设置任务的定时、延迟规则与执行周期模式，查阅Wiki了解详情">
@@ -3443,7 +3443,7 @@
           api_115_download_url_cache_ttl_seconds: 20,
           cross_fill_tmp_path: "/app/Tmp",
           cross_fill_file_interval_seconds: 15,
-          cross_fill_max_files: 1,
+          cross_fill_max_files: 0,
           cross_fill_download_parallel: 1,
           cross_fill_backoff_seconds: 300,
           share_candidate_limit: 0,
@@ -9761,7 +9761,7 @@
               }
               if (!config_data.cross_fill_tmp_path) config_data.cross_fill_tmp_path = "/app/Tmp";
               if (config_data.cross_fill_file_interval_seconds === undefined || config_data.cross_fill_file_interval_seconds === null || config_data.cross_fill_file_interval_seconds === "") config_data.cross_fill_file_interval_seconds = 15;
-              if (!config_data.cross_fill_max_files) config_data.cross_fill_max_files = 1;
+              if (config_data.cross_fill_max_files === undefined || config_data.cross_fill_max_files === null || config_data.cross_fill_max_files === "" || config_data.cross_fill_max_files === 1) config_data.cross_fill_max_files = 0;
               if (!config_data.cross_fill_download_parallel) config_data.cross_fill_download_parallel = 1;
               if (!config_data.cross_fill_backoff_seconds) config_data.cross_fill_backoff_seconds = 300;
               if (Array.isArray(config_data.tasklist)) {

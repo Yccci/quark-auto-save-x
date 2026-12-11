@@ -880,6 +880,7 @@ _QUALITY_PRIORITY_ALIASES = {
     "480p": "sd",
 }
 _SIDECAR_EXTS = (".srt", ".ass", ".ssa", ".sub", ".idx", ".sup", ".nfo", ".jpg", ".jpeg", ".png", ".webp", ".txt")
+_EXTRA_MEDIA_RE = re.compile(r"(?i)(?:\[(?:nced|ncop)\d*\]|\b(?:nced|ncop|menu|sample|trailer)\d*\b)")
 
 
 def quality_tags(name: str) -> set:
@@ -942,9 +943,9 @@ def episode_key(name: str, context: str = "") -> str:
     season, episode = parse_season_episode(name, context)
     if episode <= 0:
         return ""
-    if season is not None:
-        return f"S{season:02d}E{episode:02d}"
-    return f"E{episode:02d}"
+    if season is None:
+        season = 1
+    return f"S{season:02d}E{episode:02d}"
 
 
 _CN_SEASON_NUM = {
@@ -1016,10 +1017,17 @@ def _bare_episode_number(text: str) -> int:
     )
     compact = re.sub(r"[\s._\-\[\]()（）【】]+", "", stripped)
     matched = re.fullmatch(r"0*(\d{1,4})", compact)
-    if not matched:
+    if matched:
+        value = int(matched.group(1))
+        if value <= 0 or value > 5000 or 1900 <= value <= 2099 or value in _NON_EPISODE_NUMBERS:
+            return 0
+        return value
+    # GOSICK 03.mp4 这类片尾集号。年份和分辨率已经从上面去掉。
+    trailing = re.search(r"(?:^|[\s._\-\[\]【】()（）])(\d{1,3})\s*$", stripped.strip())
+    if not trailing:
         return 0
-    value = int(matched.group(1))
-    if value <= 0 or value > 5000 or 1900 <= value <= 2099 or value in _NON_EPISODE_NUMBERS:
+    value = int(trailing.group(1))
+    if value <= 0 or value in _NON_EPISODE_NUMBERS:
         return 0
     return value
 
@@ -1076,6 +1084,16 @@ def file_identity(name: str, context: str = "") -> str:
     )
     stem = re.sub(r"[\s._\-\[\]()（）]+", "", stem).lower()
     return "name:" + stem if stem else ""
+
+
+def is_cross_fill_media(name: str) -> bool:
+    """跨盘补源只处理正片。字幕、图片和 NCED 这类附带文件不下载。"""
+    text = str(name or "").strip()
+    if not text or text.lower().endswith(_SIDECAR_EXTS):
+        return False
+    if _EXTRA_MEDIA_RE.search(text):
+        return False
+    return True
 
 
 def describe_cross_fill_choice(candidates, existing_names, missing_count=0, max_files=1) -> List[str]:
@@ -1138,7 +1156,10 @@ def describe_cross_fill_choice(candidates, existing_names, missing_count=0, max_
     if cap > 0 and missing_total > cap:
         lines.append(f"单次最多 {cap} 个，缺 {missing_total} 个，本轮只补 {cap} 个，其余下次运行再补")
     elif missing_total:
-        lines.append(f"本轮准备补 {missing_total} 个，单次最多 {cap} 个")
+        if cap > 0:
+            lines.append(f"本轮准备补 {missing_total} 个，单次最多 {cap} 个")
+        else:
+            lines.append(f"本轮把 {missing_total} 个缺集全部加入传输队列")
     return lines
 
 
@@ -1189,4 +1210,9 @@ def choose_files_to_receive(
         current = best.get(identity)
         if current is None or (rank, size) > current[0]:
             best[identity] = ((rank, size), item)
-    return [pair[1] for pair in best.values()]
+    picked = [pair[1] for pair in best.values()]
+    picked.sort(key=lambda item: (
+        episode_key(str(item.get("file_name") or ""), str(item.get("context_name") or "")) or "zzz",
+        str(item.get("file_name") or ""),
+    ))
+    return picked
