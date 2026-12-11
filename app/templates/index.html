@@ -13174,16 +13174,21 @@
           return null;
         },
         openFileManagerTmdbBind() {
-          const folderName = (((this.fileManager.paths || []).slice(-1)[0] || {}).name) || '';
-          const sourceName = this.fileManager.tmdb_title || this.fileManager.pattern || folderName;
+          const paths = this.fileManager.paths || [];
+          const currentName = ((paths.slice(-1)[0] || {}).name) || '';
+          const parentName = paths.length >= 2 ? ((paths[paths.length - 2] || {}).name || '') : '';
+          const seasonFolder = /第\s*(?:[0-9]{1,2}|[零一二三四五六七八九十两]{1,3})\s*季/.test(currentName) || /\bseason\s*\d{1,2}\b/i.test(currentName) || /(?:^|[^A-Za-z0-9])s\d{1,2}(?:[^A-Za-z0-9]|$)/i.test(currentName);
+          const sourceName = (seasonFolder && parentName ? parentName : currentName) || this.fileManager.pattern || '';
+          this._tmdbBindRequestId = (this._tmdbBindRequestId || 0) + 1;
           this.tmdbBind.index = null;
           this.tmdbBind.target = 'filemanager';
           this.tmdbBind.keyword = sourceName;
-          this.tmdbBind.mediaType = this.fileManager.tmdb_media_type === 'movie' ? 'movie' : 'tv';
+          this.tmdbBind.mediaType = 'tv';
           const yearMatch = String(sourceName).match(/(19|20)\d{2}/);
-          this.tmdbBind.year = this.fileManager.tmdb_year || (yearMatch ? yearMatch[0] : '');
+          this.tmdbBind.year = yearMatch ? yearMatch[0] : '';
           this.tmdbBind.results = [];
           this.tmdbBind.hint = '';
+          this.tmdbBind.loading = false;
           $('#tmdbBindModal').modal('show');
           if (this.tmdbBind.keyword) this.searchTmdbBind();
         },
@@ -13203,8 +13208,12 @@
         },
         searchTmdbBind() {
           const query = String(this.tmdbBind.keyword || '').trim();
+          const requestId = (this._tmdbBindRequestId || 0) + 1;
+          this._tmdbBindRequestId = requestId;
+          this.tmdbBind.results = [];
           if (!query) {
             this.tmdbBind.hint = '请先输入片名';
+            this.tmdbBind.loading = false;
             return;
           }
           this.tmdbBind.loading = true;
@@ -13212,6 +13221,7 @@
           axios.get('/tmdb/search', {
             params: { q: query, media_type: this.tmdbBind.mediaType, year: this.tmdbBind.year }
           }).then(response => {
+            if (this._tmdbBindRequestId !== requestId) return;
             if (!response.data || !response.data.success) {
               this.tmdbBind.results = [];
               this.tmdbBind.hint = (response.data && response.data.message) || '搜索失败';
@@ -13220,8 +13230,11 @@
             this.tmdbBind.results = response.data.items || [];
             this.tmdbBind.hint = this.tmdbBind.results.length ? `找到 ${this.tmdbBind.results.length} 条，选择后绑定` : '没有匹配结果，换个关键词或年份再试';
           }).catch(() => {
+            if (this._tmdbBindRequestId !== requestId) return;
+            this.tmdbBind.results = [];
             this.tmdbBind.hint = '搜索失败';
           }).finally(() => {
+            if (this._tmdbBindRequestId !== requestId) return;
             this.tmdbBind.loading = false;
           });
         },
