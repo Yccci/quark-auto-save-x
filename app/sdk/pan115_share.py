@@ -810,12 +810,28 @@ def receive_115_share(
     return {"received": received, "duplicated": duplicated, "total": len(ids)}
 
 
+def _name_for_identity(name: str, context: str = "") -> str:
+    """季目录里的 01.mkv 补上季号，后面才能和 S01E01 看成同一集。"""
+    season, episode = parse_season_episode(name, context)
+    if episode <= 0 or season is None:
+        return name
+    if re.search(r"[Ss]\d{1,2}[ ._-]*[Ee]\d", str(name or "")):
+        return name
+    ext = ""
+    text = str(name or "")
+    dot = text.rfind(".")
+    if dot > 0:
+        ext = text[dot:]
+    return f"S{int(season):02d}E{int(episode):02d}{ext}"
+
+
 def list_115_own_filenames(
     cookie: str,
     cid: str,
     rate_limit_seconds: float = 0.35,
     http_get: Optional[Callable] = None,
     depth: int = 1,
+    context: str = "",
 ) -> List[str]:
     """列出保存目录里的文件名。默认再看一层子目录，用来识别已经转存的季文件夹。"""
     getter = http_get or _default_http_get
@@ -825,14 +841,16 @@ def list_115_own_filenames(
         folder_id = _folder_id_of(item)
         if folder_id:
             if depth > 0:
-                folders.append(folder_id)
+                folders.append((folder_id, str(item.get("n") or item.get("name") or "").strip()))
             continue
         name = str(item.get("n") or item.get("name") or "").strip()
         if name:
-            names.append(name)
-    for folder_id in folders[:8]:
+            names.append(_name_for_identity(name, context))
+    for folder_id, folder_name in folders[:8]:
         names.extend(
-            list_115_own_filenames(cookie, folder_id, rate_limit_seconds, getter, depth - 1)
+            list_115_own_filenames(
+                cookie, folder_id, rate_limit_seconds, getter, depth - 1, folder_name
+            )
         )
     return names
 
@@ -920,8 +938,8 @@ def resolution_preference(name: str, priority: str) -> int:
     return {0: 12, 1: 9, 2: 6, 3: 3, 4: 1}.get(order.index(resolution), 0)
 
 
-def episode_key(name: str) -> str:
-    season, episode = parse_season_episode(name)
+def episode_key(name: str, context: str = "") -> str:
+    season, episode = parse_season_episode(name, context)
     if episode <= 0:
         return ""
     if season is not None:
@@ -1043,11 +1061,11 @@ def file_allowed_by_tmdb(name: str, counts, media_type: str = "", context: str =
     return episode <= limit
 
 
-def file_identity(name: str) -> str:
+def file_identity(name: str, context: str = "") -> str:
     lower = str(name or "").lower()
     if lower.endswith(_SIDECAR_EXTS):
         return "file:" + lower
-    key = episode_key(name)
+    key = episode_key(name, context)
     if key:
         return "ep:" + key
     stem = re.sub(r"\.[^.]+$", "", str(name or ""))
@@ -1079,7 +1097,7 @@ def choose_files_to_receive(
         context = str(item.get("context_name") or "")
         if not name or not file_allowed_by_tmdb(name, episode_counts, media_type, context):
             continue
-        identity = file_identity(name)
+        identity = file_identity(name, context)
         if not identity or identity in existing:
             continue
         rank = resolution_preference(name, priority)

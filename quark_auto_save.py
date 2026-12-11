@@ -6082,8 +6082,38 @@ def _materialize_quark_transit(account, taskname, chosen):
             "file_name": item.get("file_name") or "",
             "size": int((matched or item).get("size") or item.get("size") or 0),
             "quark_fid": str((matched or {}).get("fid") or ""),
+            "context_name": item.get("context_name") or "",
         })
     return saved
+
+
+def _cross_fill_upload_name(task, filename, context=""):
+    """勾了 TMDB 自动命名时，上传到 115 用「片名 (年份) - S01E02」。识别不出就保留原名。"""
+    if not isinstance(task, dict) or not task.get("use_tmdb_naming"):
+        return filename
+    try:
+        from app.sdk.pan115_share import parse_season_episode
+        from app.sdk.tmdb_naming import build_tmdb_filename, resolve_tmdb_naming_meta
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app.sdk.pan115_share import parse_season_episode
+        from app.sdk.tmdb_naming import build_tmdb_filename, resolve_tmdb_naming_meta
+    meta, issue = resolve_tmdb_naming_meta(task, CONFIG_DATA)
+    if not meta:
+        print(f"TMDB自动命名保留原名: {filename}（{issue or '未匹配到 TMDB'}）")
+        return filename
+    season, episode = parse_season_episode(filename, context)
+    probe = filename
+    if episode > 0 and not re.search(r"[Ss]\d{1,2}[ ._-]*[Ee]\d", str(filename or "")):
+        ext = os.path.splitext(str(filename or ""))[1]
+        probe = f"S{int(season or 1):02d}E{int(episode):02d}{ext}"
+    new_name, name_issue = build_tmdb_filename(probe, meta)
+    if name_issue or not new_name:
+        print(f"TMDB自动命名保留原名: {filename}（{name_issue or '无法生成文件名'}）")
+        return filename
+    if new_name != filename:
+        print(f"TMDB自动命名: {filename} → {new_name}")
+    return new_name
 
 
 def _run_task_cross_fill(task, cookie, rate, quark_account):
@@ -6158,6 +6188,7 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             candidates = advanced_filter_files(candidates, task.get("filterwords"))
         episode_counts, media_type = _tmdb_episode_bounds(task)
         if episode_counts is not None:
+            before = len(candidates)
             candidates = [
                 item for item in candidates
                 if item.get("dir") or file_allowed_by_tmdb(
@@ -6167,6 +6198,11 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
                     item.get("context_name") or "",
                 )
             ]
+            skipped = before - len(candidates)
+            if skipped:
+                print(f"按 TMDB 集数跳过 {skipped} 个文件")
+        if task.get("use_tmdb_naming"):
+            print("命名规则: TMDB自动命名")
         dest_cid = ensure_115_save_dir(cookie, task.get("savepath") or "", rate)
         existing = list_115_own_filenames(cookie, dest_cid, rate)
         chosen = choose_files_to_receive(
@@ -6185,9 +6221,12 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
         saved = _materialize_quark_transit(quark_account, task.get("taskname"), chosen)
         jobs = []
         for item in saved:
+            upload_name = _cross_fill_upload_name(
+                task, item.get("file_name") or "", item.get("context_name") or ""
+            )
             job = new_job(
                 task.get("taskname"),
-                item.get("file_name"),
+                upload_name,
                 item.get("size"),
                 item.get("quark_fid"),
                 dest_cid,

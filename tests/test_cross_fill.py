@@ -142,6 +142,40 @@ class CrossFillTests(unittest.TestCase):
             self.assertFalse(delete_empty_transit_folder(kept, "剧名"))
         self.assertEqual(kept.deleted, [])
 
+    def test_season_folder_episode_matches_existing_tmdb_name(self):
+        from app.sdk.pan115_share import _name_for_identity, choose_files_to_receive
+        from app.sdk.tmdb_naming import build_tmdb_filename
+
+        existing = [_name_for_identity("01.mkv", "第一季")]
+        self.assertEqual(existing, ["S01E01.mkv"])
+        skipped = choose_files_to_receive(
+            [{"file_name": "Show.S01E01.2160p.mkv", "size": 20, "context_name": ""}],
+            ["庆余年 (2019) - S01E01.mp4"],
+            quality_priority="ultra",
+        )
+        self.assertEqual(skipped, [])
+        missing = choose_files_to_receive(
+            [{"file_name": "02.mkv", "size": 20, "context_name": "第一季"}],
+            existing,
+            episode_counts={"1": 46},
+            media_type="tv",
+            quality_priority="ultra",
+        )
+        self.assertEqual([item["file_name"] for item in missing], ["02.mkv"])
+        beyond = choose_files_to_receive(
+            [{"file_name": "S01E99.mkv", "size": 20}],
+            [],
+            episode_counts={"1": 46},
+            media_type="tv",
+        )
+        self.assertEqual(beyond, [])
+        renamed, issue = build_tmdb_filename(
+            "S01E02.mkv",
+            {"title": "庆余年", "year": "2019", "media_type": "tv", "episode_counts": {"1": 46}},
+        )
+        self.assertEqual(issue, "")
+        self.assertEqual(renamed, "庆余年 (2019) - S01E02.mkv")
+
     def test_upload_payload_can_be_built(self):
         packed = make_upload_payload({
             "userid": 1,
