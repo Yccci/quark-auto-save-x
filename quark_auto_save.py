@@ -3040,10 +3040,9 @@ class Quark:
             return False
         print(f"候选分享 {len(urls)} 个")
         candidates = []
-        priority = task.get("quality_priority") or task.get("video_qualities")
         for url in urls:
             try:
-                files = _collect_quark_share_files(self, url, priority)
+                files = _collect_quark_share_files(self, url, None, use_quality=False)
                 candidates.extend(files)
                 print(f"读取分享 {_quark_share_key(url)}：{len(files)} 个文件")
             except Exception as exc:
@@ -3080,10 +3079,11 @@ class Quark:
         chosen = choose_files_to_receive(
             candidates,
             existing,
-            task.get("video_qualities"),
+            None,
             episode_counts,
             media_type,
-            task.get("quality_priority") or "",
+            "",
+            prefer_quality=False,
         )
         print(f"候选文件 {len(candidates)} 个，保存目录已有 {len(existing)} 个文件，准备补 {len(chosen)} 个")
         if not chosen:
@@ -6046,7 +6046,7 @@ def _quark_dir_summary(entries):
     return text
 
 
-def _collect_quark_share_files(account, share_url, quality_priority, startfid=""):
+def _collect_quark_share_files(account, share_url, quality_priority, startfid="", use_quality=True):
     pwd_id, passcode, pdir_fid, _paths = account.extract_url(share_url)
     if not pwd_id:
         raise RuntimeError("提取链接参数失败，请检查分享链接是否有效")
@@ -6071,7 +6071,13 @@ def _collect_quark_share_files(account, share_url, quality_priority, startfid=""
             entries = entries[start_index:]
     files = _quark_take_files(entries, pwd_id, stoken, share_url)
     folders = [item for item in entries if isinstance(item, dict) and item.get("dir")]
-    folders.sort(key=lambda item: (_115_dir_rank(item.get("file_name"), quality_priority), str(item.get("file_name") or "")))
+    if use_quality:
+        folders.sort(key=lambda item: (_115_dir_rank(item.get("file_name"), quality_priority), str(item.get("file_name") or "")))
+    else:
+        folders.sort(key=lambda item: (
+            0 if _SEASON_DIR_RE.search(str(item.get("file_name") or "")) else 1,
+            str(item.get("file_name") or ""),
+        ))
     if len(folders) > _115_SUBDIR_LIMIT:
         rest = [item.get("file_name") for item in folders[_115_SUBDIR_LIMIT:]]
         print(f"子目录共 {len(folders)} 个，只读前 {_115_SUBDIR_LIMIT} 个，未读：{_join_log_names(rest)}")
@@ -6734,7 +6740,6 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
             print(f"#{str(display_index).zfill(2)}------------------")
             print(f"任务名称: {task['taskname']}")
             print(f"保存路径: {task['savepath']}")
-            print(f"清晰度: {_quality_text(task)}")
             print("网盘: 夸克")
             # 根据命名模式显示不同信息
             if task.get("use_tmdb_naming"):

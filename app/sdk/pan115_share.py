@@ -1305,9 +1305,10 @@ def choose_files_to_receive(
     episode_counts=None,
     media_type: str = "",
     quality_priority: str = "",
+    prefer_quality: bool = True,
 ) -> List[dict]:
     """同一集只留一份。按清晰度优先级排序，相同分辨率留更大的文件。"""
-    priority = normalize_quality_priority(quality_priority, qualities)
+    priority = normalize_quality_priority(quality_priority, qualities) if prefer_quality else ""
     existing = {file_identity(name) for name in (existing_names or []) if file_identity(name)}
     best = {}
     for item in candidates or []:
@@ -1320,7 +1321,7 @@ def choose_files_to_receive(
         identity = file_identity(name, context)
         if not identity or identity in existing:
             continue
-        rank = resolution_preference(name, priority)
+        rank = resolution_preference(name, priority) if prefer_quality else 0
         try:
             size = int(item.get("size") or 0)
         except (TypeError, ValueError):
