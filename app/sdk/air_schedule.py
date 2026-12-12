@@ -57,19 +57,7 @@ def infer_weekdays_from_dates(dates):
     return unique
 
 
-def _past_enddate(task, today):
-    enddate = task.get("enddate") if isinstance(task, dict) else None
-    if not enddate:
-        return False
-    try:
-        return today > datetime.strptime(str(enddate), "%Y-%m-%d").date()
-    except Exception:
-        return False
-
-
 def _manual_weekdays_allow(task, today):
-    if _past_enddate(task, today):
-        return False
     if not isinstance(task, dict) or "runweek" not in task or task.get("runweek") is None:
         return True
     runweek = task.get("runweek")
@@ -98,7 +86,7 @@ def decide_auto_schedule(task, today, status, air_dates):
             "ended": True,
         }
     if weekdays:
-        allowed = (today.weekday() + 1) in weekdays and not _past_enddate(task or {}, today)
+        allowed = (today.weekday() + 1) in weekdays
         return {
             "run": allowed,
             "reason": "" if allowed else "任务不在执行周期内，跳过",

@@ -2559,11 +2559,6 @@ class Quark:
         dir_paths = [
             re.sub(r"/{2,}", "/", f"/{item['savepath']}")
             for item in tasklist
-            if not item.get("enddate")
-            or (
-                datetime.now().date()
-                <= datetime.strptime(item["enddate"], "%Y-%m-%d").date()
-            )
         ]
         # 去掉每个路径开头的斜杠，确保格式一致
         dir_paths = [path.lstrip('/') for path in dir_paths]
@@ -5774,13 +5769,6 @@ def _task_in_schedule(task, ignore_execution_rules=False):
             return bool(decision.get("run")), decision.get("reason") or ""
         except Exception:
             pass
-    enddate = task.get("enddate")
-    if enddate:
-        try:
-            if datetime.now().date() > datetime.strptime(enddate, "%Y-%m-%d").date():
-                return False, "任务不在执行周期内，跳过"
-        except Exception:
-            pass
     if "runweek" in task and task.get("runweek") is not None:
         runweek = task.get("runweek") or []
         if (datetime.today().weekday() + 1) not in runweek:
@@ -6957,12 +6945,6 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
         # 按自选周期执行（自选）
         if execution_mode == "manual":
             return (
-                not task.get("enddate")
-                or (
-                    datetime.now().date()
-                    <= datetime.strptime(task["enddate"], "%Y-%m-%d").date()
-                )
-            ) and (
                 "runweek" not in task
                 # 星期一为0，星期日为6
                 or (datetime.today().weekday() + 1 in task.get("runweek"))
@@ -7022,10 +7004,8 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
                     print(f"执行周期: 自动 WK{auto_decision.get('weekdays')}")
                 else:
                     print(f"执行周期: 自动（未推算出播出日，沿用已选星期） WK{task.get('runweek', [])}")
-            elif task.get("runweek") or task.get("enddate"):
-                print(
-                    f"执行周期: WK{task.get('runweek',[])} ~ {task.get('enddate','forever')}"
-                )
+            elif task.get("runweek"):
+                print(f"执行周期: WK{task.get('runweek',[])}")
         
             print()
             # 判断任务周期

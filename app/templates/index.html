@@ -644,7 +644,7 @@
                 </div>
               </div>
               <div class="col-lg-4 col-md-6 col-12 mb-2 mb-lg-0">
-                <div class="input-group" title="执行周期判断方式：自选使用任务勾选的星期和截止日期；自动根据 TMDB 播出日勾选星期并锁定，节目已完结后不再执行">
+                <div class="input-group" title="执行周期判断方式：自选使用任务勾选的星期；自动根据 TMDB 播出日勾选星期并锁定，节目已完结后不再执行">
                   <div class="input-group-prepend">
                     <span class="input-group-text">执行周期</span>
                   </div>
@@ -1578,19 +1578,6 @@
                     </div>
                   </div>
 
-                  <div class="form-group row">
-                    <label class="col-sm-2 col-form-label">截止日期</label>
-                    <div class="col-sm-10">
-                      <div class="input-group">
-                        <input type="date" name="enddate[]" class="form-control date-input-no-icon" v-model="task.enddate" placeholder="可选" :ref="'enddate_' + index">
-                        <div class="input-group-append">
-                          <button type="button" class="btn btn-outline-secondary" @click="openDatePicker(task.__originalIndex !== undefined ? task.__originalIndex : index)" title="选择截止日期">
-                            <i class="bi bi-calendar3"></i>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
                   <div class="form-group row" title="只在勾选的星期时才运行。勾选自动后，按这个任务在 TMDB 上的播出日自动勾选星期并锁定；节目已完结后不再执行。取消自动后可以再改星期">
                     <label class="col-sm-2 col-form-label">执行周期</label>
                     <div class="col-sm-10 col-form-label">
@@ -3110,19 +3097,6 @@
                   </select>
                 </div>
               </div>
-              <div class="form-group row">
-                <label class="col-sm-2 col-form-label">截止日期</label>
-                <div class="col-sm-10">
-                  <div class="input-group">
-                    <input type="date" name="enddate[]" class="form-control date-input-no-icon" v-model="createTask.taskData.enddate" placeholder="可选" ref="createTaskEnddate">
-                    <div class="input-group-append">
-                      <button type="button" class="btn btn-outline-secondary" @click="openCreateTaskDatePicker()" title="选择截止日期">
-                        <i class="bi bi-calendar3"></i>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
               <div class="form-group row" title="只在勾选的星期时才运行。勾选自动后，按这个任务在 TMDB 上的播出日自动勾选星期并锁定；节目已完结后不再执行。取消自动后可以再改星期">
                 <label class="col-sm-2 col-form-label">执行周期</label>
                 <div class="col-sm-10 col-form-label">
@@ -3504,7 +3478,6 @@
           savepath: "",
           pattern: "",
           replace: "",
-          enddate: "",
           addition: {},
           ignore_extension: false,
           filterwords: "",
@@ -3992,7 +3965,6 @@
             savepath: "",
             pattern: "",
             replace: "",
-            enddate: "",
             addition: {},
             ignore_extension: false,
             filterwords: "",
@@ -9693,6 +9665,7 @@
                 if (!task.hasOwnProperty('runweek')) {
                   task.runweek = [1, 2, 3, 4, 5, 6, 7];
                 }
+                delete task.enddate;
                 // 确保execution_mode有默认值
                 if (!task.hasOwnProperty('execution_mode')) {
                   task.execution_mode = config_data.execution_mode || 'auto';
@@ -10001,6 +9974,7 @@
               
               // 应用全局插件配置
               this.applyGlobalPluginConfig(task);
+              delete task.enddate;
             });
             try {
               await this.prepareAllTasksShareMetadataForSave();
@@ -15045,17 +15019,6 @@
           }
           return '';
         },
-        openDatePicker(index) {
-          // 使用$refs访问对应的日期选择器并打开它
-          const dateRef = this.$refs[`enddate_${index}`];
-          if (dateRef && dateRef[0]) {
-            // 由于Vue的ref在v-for中会返回一个数组，所以我们需要访问第一个元素
-            dateRef[0].showPicker();
-            
-            // 点击按钮后立即使按钮失去焦点
-            document.activeElement.blur();
-          }
-        },
         toggleCloudSaverPassword() {
           this.showCloudSaverPassword = !this.showCloudSaverPassword;
         },
@@ -18428,7 +18391,6 @@
           this.createTask.taskData.sequence_naming = "";
           this.createTask.taskData.episode_naming = "";
           this.createTask.taskData.shareurl = "";
-          this.createTask.taskData.enddate = "";
           this.createTask.taskData.runweek = [1, 2, 3, 4, 5, 6, 7];
           this.createTask.taskData.filterwords = "";
           this.resetFilterwordsState(this.createTask.taskData);
@@ -18975,13 +18937,6 @@
               });
           }
         },
-        openCreateTaskDatePicker() {
-          // 打开创建任务的日期选择器
-          if (this.$refs.createTaskEnddate) {
-            this.$refs.createTaskEnddate.showPicker();
-          }
-        },
-        
         // 添加日历页面窗口大小变化监听器
         addCalendarResizeListener() {
           // 移除之前的监听器（如果存在）
