@@ -1407,8 +1407,8 @@
                             <option value="115">115网盘</option>
                           </select>
                         </div>
-                        <input type="text" name="taskname[]" class="form-control" v-model="task.taskname" placeholder="必填" @focus="if (taskProviderOf(task) !== '115') smart_param.showSuggestions=true; focusTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" @input="changeTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)">
-                        <div class="dropdown-menu show task-suggestions" v-if="taskProviderOf(task) !== '115' && smart_param.showSuggestions && smart_param.index === (task.__originalIndex !== undefined ? task.__originalIndex : index) && (smart_param.taskSuggestions.success || smart_param.isSearching)">
+                        <input type="text" name="taskname[]" class="form-control" v-model="task.taskname" placeholder="必填" @focus="smart_param.showSuggestions=true; focusTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" @input="changeTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)">
+                        <div class="dropdown-menu show task-suggestions" v-if="smart_param.showSuggestions && smart_param.index === (task.__originalIndex !== undefined ? task.__originalIndex : index) && (smart_param.taskSuggestions.success || smart_param.isSearching)">
                           <div class="task-suggestions-inner">
                             <div class="dropdown-item text-muted" v-if="smart_param.isSearching" style="font-size:14px; padding: 0 8px; text-align: left;">
                               <span v-if="smart_param.validating">
@@ -1439,7 +1439,7 @@
                           </div>
                         </div>
                         <div class="input-group-append">
-                          <button v-if="taskProviderOf(task) !== '115'" class="btn btn-primary" type="button" @click="searchSuggestions(task.__originalIndex !== undefined ? task.__originalIndex : index, task.taskname)" title="搜索夸克分享，从列表里选一个">
+                          <button class="btn btn-primary" type="button" @click="searchSuggestions(task.__originalIndex !== undefined ? task.__originalIndex : index, task.taskname)" :title="taskProviderOf(task) === '115' ? '搜索 115 分享并预览内容。转存仍按任务名称自动搜索' : '搜索夸克分享，从列表里选一个'">
                             <i v-if="smart_param.isSearching && smart_param.index === (task.__originalIndex !== undefined ? task.__originalIndex : index)" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
                             <i v-else class="bi bi-search"></i>
                           </button>
@@ -2658,6 +2658,7 @@
           <div class="modal-header">
             <h5 class="modal-title" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">
               <span v-if="fileSelect.previewRegex" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">{{ namingModeLabel(previewNamingTask()) }}预览</span>
+              <span v-else-if="fileSelect.selectDir && sharePreviewOnly()" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">预览分享内容</span>
               <span v-else-if="fileSelect.selectDir" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">选择{{fileManager.extract.selectExtractFolderMode ? '解压到的' : (fileSelect.moveMode ? '移动到的' : (fileSelect.crossSyncPath ? '同步到的' : (fileSelect.selectShare ? '需转存的' : '保存到的')))}}文件夹</span>
               <span v-else style="font-weight: 600; font-family: inherit; letter-spacing: normal;">选择起始文件</span>
               <div v-if="modalLoading" class="spinner-border spinner-border-sm m-1" role="status"></div>
@@ -2864,7 +2865,7 @@
                 下一个
               </button>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" @click="selectCurrentFolder()">
+            <button type="button" class="btn btn-primary btn-sm" v-if="!sharePreviewOnly()" @click="selectCurrentFolder()">
               <span v-if="fileManager.extract.selectExtractFolderMode">解压到当前文件夹</span>
               <span v-else-if="fileSelect.moveMode">移动到当前文件夹</span>
               <span v-else-if="fileSelect.crossSyncPath">同步到当前文件夹</span>
@@ -2933,8 +2934,8 @@
                         <option value="115">115网盘</option>
                       </select>
                     </div>
-                    <input type="text" name="taskname[]" class="form-control" v-model="createTask.taskData.taskname" placeholder="必填" @focus="if (taskProviderOf(createTask.taskData) !== '115') smart_param.showSuggestions=true; focusTaskname(-1, createTask.taskData)" @input="changeTaskname(-1, createTask.taskData)">
-                    <div class="dropdown-menu show task-suggestions" v-if="taskProviderOf(createTask.taskData) !== '115' && smart_param.showSuggestions && smart_param.index === -1 && (smart_param.taskSuggestions.success || smart_param.isSearching)">
+                    <input type="text" name="taskname[]" class="form-control" v-model="createTask.taskData.taskname" placeholder="必填" @focus="smart_param.showSuggestions=true; focusTaskname(-1, createTask.taskData)" @input="changeTaskname(-1, createTask.taskData)">
+                    <div class="dropdown-menu show task-suggestions" v-if="smart_param.showSuggestions && smart_param.index === -1 && (smart_param.taskSuggestions.success || smart_param.isSearching)">
                       <div class="task-suggestions-inner">
                         <div class="dropdown-item text-muted" v-if="smart_param.isSearching" style="font-size:14px; padding: 0 8px; text-align: left;">
                           <span v-if="smart_param.validating">
@@ -2965,7 +2966,7 @@
                       </div>
                     </div>
                     <div class="input-group-append">
-                      <button v-if="taskProviderOf(createTask.taskData) !== '115'" class="btn btn-primary" type="button" @click="searchSuggestions(-1, createTask.taskData.taskname)" title="搜索夸克分享，从列表里选一个">
+                      <button class="btn btn-primary" type="button" @click="searchSuggestions(-1, createTask.taskData.taskname)" :title="taskProviderOf(createTask.taskData) === '115' ? '搜索 115 分享并预览内容。转存仍按任务名称自动搜索' : '搜索夸克分享，从列表里选一个'">
                         <i v-if="smart_param.isSearching && smart_param.index === -1" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
                         <i v-else class="bi bi-search"></i>
                       </button>
@@ -10950,7 +10951,6 @@
         },
         changeTaskname(index, task) {
           this.syncSavePathWithTaskname(index, task);
-          if (this.taskProviderOf(task) === '115') return;
           if (this.smart_param.searchTimer) {
             clearTimeout(this.smart_param.searchTimer);
           }
@@ -13012,6 +13012,11 @@
           }
           return true;
         },
+        sharePreviewOnly() {
+          const index = this.fileSelect.index;
+          const task = index === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[index];
+          return !!(this.fileSelect.selectShare && task && this.taskProviderOf(task) === '115');
+        },
         sharePreviewReady(task) {
           if (task && this.taskProviderOf(task) === '115' && !String(this.formData.cookie_115 || '').trim()) {
             this.showToast('请先在系统配置里扫码登录 115');
@@ -13073,7 +13078,7 @@
           }
           // 处理创建任务模态框的情况（index为-1）
           const currentShareurl = index === -1 ? this.createTask.taskData.shareurl : this.formData.tasklist[index].shareurl;
-          if (this.getShareurl(this.fileSelect.shareurl) != this.getShareurl(currentShareurl)) {
+          if (!currentShareurl || !this.fileSelect.shareurl || this.getShareurl(this.fileSelect.shareurl) != this.getShareurl(currentShareurl)) {
             this.fileSelect.stoken = "";
           }
           this.fileSelect.shareurl = shareurl || currentShareurl;
@@ -13224,6 +13229,10 @@
             // 移动文件模式
             this.moveFilesToCurrentFolder();
           } else if (this.fileSelect.selectShare) {
+            if (this.sharePreviewOnly()) {
+              $('#fileSelectModal').modal('hide');
+              return;
+            }
             // 检查index是否有效
             if (this.fileSelect.index === -1) {
               // 创建任务模态框的情况
