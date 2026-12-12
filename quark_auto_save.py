@@ -1817,7 +1817,7 @@ class Quark:
             summary["share_all_file_num"] = int(all_file_num)
         return summary or None
 
-    def get_fids(self, file_paths):
+    def get_fids(self, file_paths, quiet=False):
         fids = []
         while True:
             url = f"{self.BASE_URL}/1/clouddrive/file/info/path_list"
@@ -1830,7 +1830,8 @@ class Quark:
                 fids += response["data"]
                 file_paths = file_paths[50:]
             else:
-                print(f"获取目录ID: 失败, {response['message']}")
+                if not quiet:
+                    print(f"获取目录ID: 失败, {response['message']}")
                 break
             if len(file_paths) == 0:
                 break
@@ -3076,17 +3077,30 @@ class Quark:
             print(f"保存目录不可用: {exc}")
             add_notify(f"《{task.get('taskname')}》保存目录不可用: {exc}\n")
             return False
-        existing = self._quark_existing_names(to_pdir_fid)
-        chosen = choose_files_to_receive(
-            candidates,
-            existing,
-            None,
-            episode_counts,
-            media_type,
-            "",
-            prefer_quality=False,
-        )
-        print(f"候选文件 {len(candidates)} 个，保存目录已有 {len(existing)} 个文件，准备补 {len(chosen)} 个")
+        grouped = {}
+        for item in candidates:
+            folder = str(item.get("context_name") or "").strip().strip("/")
+            grouped.setdefault(folder, []).append(item)
+        chosen = []
+        saved_folders = []
+        for folder, items in grouped.items():
+            existing = self._names_in_save_dir(_join_save_dir(savepath, folder))
+            picked = choose_files_to_receive(
+                items,
+                existing,
+                None,
+                episode_counts,
+                media_type,
+                "",
+                prefer_quality=False,
+            )
+            if not picked:
+                continue
+            chosen.extend(picked)
+            if folder:
+                saved_folders.append(folder)
+        task["_saved_folders"] = saved_folders
+        print(f"候选文件 {len(candidates)} 个，准备补 {len(chosen)} 个")
         if not chosen:
             message = "没有需要补的剧集，已有文件已跳过"
             print(message)
@@ -3100,7 +3114,7 @@ class Quark:
             add_notify(f"《{task.get('taskname')}》{message}\n")
             return False
         print(f"跨集补全完成，新增 {len(saved)} 个文件")
-        task["_sync_pending"] = self._remember_sync_files(saved, to_pdir_fid)
+        task["_sync_pending"] = self._remember_sync_files(task, saved)
         return _quark_saved_tree(savepath, saved)
 
     def _ensure_quark_save_fid(self, savepath):
@@ -3124,32 +3138,60 @@ class Quark:
         self.savepath_fid[norm] = fid
         return fid
 
-    def _remember_sync_files(self, saved, folder_fid):
-        """转存完成后按文件名记下网盘文件编号，重命名后再用这个编号找到新文件名。"""
-        wanted = []
+    def _names_in_save_dir(self, savepath):
+        norm = re.sub(r"/{2,}", "/", f"/{str(savepath or '').strip('/')}")
+        fid = self.savepath_fid.get(norm) or self.savepath_fid.get(norm.lstrip("/"))
+        if not fid:
+            found = self.get_fids([norm], quiet=True) or self.get_fids([norm.lstrip("/")], quiet=True) or []
+            fid = found[0].get("fid") if found else ""
+            if fid:
+                self.savepath_fid[norm] = fid
+                self.savepath_fid[norm.lstrip("/")] = fid
+        if not fid:
+            return []
+        listing = self.ls_dir(fid)
+        if not isinstance(listing, list):
+            return []
+        return [
+            item.get("file_name")
+            for item in listing
+            if isinstance(item, dict) and not item.get("dir") and item.get("file_name")
+        ]
+
+    def _remember_sync_files(self, task, saved):
+        """转存完成后按所在目录和文件名记下网盘文件编号，重命名后再用这个编号找到新文件名。"""
+        groups = {}
         for item in saved or []:
             if isinstance(item, dict) and not item.get("dir") and item.get("file_name"):
-                wanted.append((str(item.get("file_name")), int(item.get("size") or 0)))
-        if not wanted or not folder_fid:
-            return []
-        found = {}
-        for entry, _folder in _iter_quark_files(self, folder_fid, 2):
-            name = str(entry.get("file_name") or "")
-            if name:
-                found.setdefault(name, []).append(entry)
+                folder = str(item.get("context_name") or "").strip().strip("/")
+                groups.setdefault(folder, []).append(item)
         pending = []
-        for name, size in wanted:
-            matches = found.get(name) or []
-            if size:
-                sized = [item for item in matches if int(item.get("size") or 0) == size]
-                if sized:
-                    matches = sized
-            if not matches or not matches[-1].get("fid"):
-                continue
-            pending.append({
-                "fid": str(matches[-1].get("fid")),
-                "size": int(matches[-1].get("size") or size or 0),
-            })
+        for folder, items in groups.items():
+            path = _join_save_dir(task.get("savepath") or "", folder)
+            norm = re.sub(r"/{2,}", "/", f"/{str(path or '').strip('/')}")
+            fid = self.savepath_fid.get(norm) or self.savepath_fid.get(norm.lstrip("/"))
+            if not fid:
+                found = self.get_fids([norm]) or []
+                fid = found[0].get("fid") if found else ""
+            listing = self.ls_dir(fid) if fid else []
+            found_map = {}
+            if isinstance(listing, list):
+                for entry in listing:
+                    if isinstance(entry, dict) and not entry.get("dir") and entry.get("file_name"):
+                        found_map.setdefault(entry.get("file_name"), []).append(entry)
+            for item in items:
+                matches = found_map.get(item.get("file_name")) or []
+                size = int(item.get("size") or 0)
+                if size:
+                    sized = [entry for entry in matches if int(entry.get("size") or 0) == size]
+                    if sized:
+                        matches = sized
+                if not matches or not matches[-1].get("fid"):
+                    continue
+                pending.append({
+                    "fid": str(matches[-1].get("fid")),
+                    "size": int(matches[-1].get("size") or size or 0),
+                })
         return pending
 
     def _quark_existing_names(self, fid):
@@ -3178,8 +3220,12 @@ class Quark:
         groups = {}
         order = []
         for item in chosen or []:
-            key = (str(item.get("pwd_id") or ""), str(item.get("stoken") or ""))
-            if not key[0] or not key[1] or not item.get("fid") or not item.get("share_fid_token"):
+            key = (
+                str(item.get("context_name") or "").strip().strip("/"),
+                str(item.get("pwd_id") or ""),
+                str(item.get("stoken") or ""),
+            )
+            if not key[1] or not key[2] or not item.get("fid") or not item.get("share_fid_token"):
                 continue
             if key not in groups:
                 groups[key] = []
@@ -3193,14 +3239,18 @@ class Quark:
         if missing:
             print(f"有 {missing} 个文件缺少转存参数，已跳过")
         for key in order:
-            pwd_id, stoken = key
+            folder, pwd_id, stoken = key
+            dest_fid = to_pdir_fid
+            if folder:
+                dest_fid = self._ensure_quark_save_fid(_join_save_dir(task.get("savepath") or "", folder))
+                print(f"保存到子目录 {folder}")
             items = groups[key]
             for start in range(0, len(items), 50):
                 chunk = items[start:start + 50]
                 result = self.save_file(
                     [str(item.get("fid")) for item in chunk],
                     [str(item.get("share_fid_token")) for item in chunk],
-                    to_pdir_fid,
+                    dest_fid,
                     pwd_id,
                     stoken,
                 )
@@ -4408,7 +4458,7 @@ class Quark:
             if season is not None and season >= 1:
                 seasons.append(season)
             prepared.append((dir_file, new_name, issue))
-        use_folders = show_uses_season_folders(meta, seasons)
+        use_folders = False if subdir_path else show_uses_season_folders(meta, seasons)
         if use_folders:
             print("多季剧集按 Season 01、Season 02 这样的文件夹分开存放")
         folder_fids = {}
@@ -6076,6 +6126,27 @@ def _quark_dir_summary(entries):
     return text
 
 
+def _collect_quark_folder_tree(account, pwd_id, stoken, folders, share_url, parent, depth=0):
+    """按分享里的目录逐层读取，文件带上相对路径。夸克任务用这个保留原文件夹。"""
+    files = []
+    if depth >= 8:
+        if folders:
+            print(f"目录层级超过 8，未继续读取：{_join_log_names([item.get('file_name') for item in folders])}")
+        return files
+    ordered = sorted(folders or [], key=lambda item: str(item.get("file_name") or ""))
+    for folder in ordered:
+        name = str(folder.get("file_name") or "").strip()
+        if not name or not folder.get("fid"):
+            continue
+        relative = f"{parent}/{name}" if parent else name
+        child_entries = _quark_list_dir(account, pwd_id, stoken, folder.get("fid"))
+        print(f"子目录 {relative}：{_quark_dir_summary(child_entries)}")
+        files.extend(_quark_take_files(child_entries, pwd_id, stoken, share_url, relative))
+        nested = [item for item in child_entries if isinstance(item, dict) and item.get("dir")]
+        files.extend(_collect_quark_folder_tree(account, pwd_id, stoken, nested, share_url, relative, depth + 1))
+    return files
+
+
 def _collect_quark_share_files(account, share_url, quality_priority, startfid="", use_quality=True):
     pwd_id, passcode, pdir_fid, _paths = account.extract_url(share_url)
     if not pwd_id:
@@ -6101,6 +6172,9 @@ def _collect_quark_share_files(account, share_url, quality_priority, startfid=""
             entries = entries[start_index:]
     files = _quark_take_files(entries, pwd_id, stoken, share_url)
     folders = [item for item in entries if isinstance(item, dict) and item.get("dir")]
+    if not use_quality:
+        files.extend(_collect_quark_folder_tree(account, pwd_id, stoken, folders, share_url, ""))
+        return files
     if use_quality:
         folders.sort(key=lambda item: (_115_dir_rank(item.get("file_name"), quality_priority), str(item.get("file_name") or "")))
     else:
@@ -6140,14 +6214,25 @@ def _quark_saved_tree(savepath, saved):
     tree.create_node(root, "root", data={"is_dir": True})
     for index, item in enumerate(saved or []):
         name = item.get("file_name") or f"file-{index}"
+        parent = "root"
+        folder = str(item.get("context_name") or "").strip().strip("/")
+        current = ""
+        if folder:
+            for part in [piece for piece in folder.split("/") if piece]:
+                current = f"{current}/{part}" if current else part
+                node_id = "dir:" + current
+                if not tree.contains(node_id):
+                    tree.create_node(part, node_id, parent=parent, data={"is_dir": True, "path": f"{root}/{current}"})
+                parent = node_id
         node_id = str(item.get("fid") or f"saved-{index}")
         if tree.contains(node_id):
             node_id = f"{node_id}-{index}"
+        shown = f"{current}/{name}" if current else name
         tree.create_node(
             name,
             node_id,
-            parent="root",
-            data={"fid": item.get("fid") or "", "is_dir": False, "path": f"{root}/{name}"},
+            parent=parent,
+            data={"fid": item.get("fid") or "", "is_dir": False, "path": f"{root}/{shown}"},
         )
     return tree
 
@@ -6325,7 +6410,7 @@ def _queue_quark_cross_sync(account, task):
             print(f"跨盘同步：读取保存目录失败: {exc}")
             return
     located = {}
-    for entry, relative in _iter_quark_files(account, root_fid, 3):
+    for entry, relative in _iter_quark_files(account, root_fid, 8):
         fid = str(entry.get("fid") or "")
         if fid:
             located[fid] = (entry, relative)
@@ -6971,6 +7056,12 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
             
                 # 执行重命名任务，但收集日志而不是立即打印
                 is_rename, rename_logs = account.do_rename_task(task)
+                for folder in task.get("_saved_folders") or []:
+                    relative = "/" + str(folder).strip("/")
+                    sub_rename, sub_logs = account.do_rename_task(task, relative)
+                    if sub_logs:
+                        rename_logs.extend(sub_logs)
+                    is_rename = is_rename or sub_rename
 
                 # 顺序/剧集 +「更新目录」：不在子路径递归重命名（仅根层 do_rename_task 已处理）；子目录见 dir_check_and_save 转存与查重
             
