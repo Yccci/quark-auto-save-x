@@ -775,6 +775,21 @@ def ensure_115_save_dir(
     return parent
 
 
+def share_listed_ids(detail: dict) -> List[str]:
+    """当前这一层列出的文件夹和文件编号。"""
+    ids = []
+    seen = set()
+    for item in (detail or {}).get("list") or []:
+        if not isinstance(item, dict):
+            continue
+        entry_id = str(item.get("fid") or "").strip()
+        if not entry_id or entry_id in seen:
+            continue
+        seen.add(entry_id)
+        ids.append(entry_id)
+    return ids
+
+
 def share_root_folder_ids(detail: dict) -> List[str]:
     """分享根目录里的文件夹编号。转存时用这些编号，文件留在各自文件夹里。"""
     ids = []

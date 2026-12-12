@@ -748,6 +748,18 @@ class CrossFillTests(unittest.TestCase):
         })
         self.assertEqual(ids, ["folder-1"])
 
+    def test_share_listed_ids_keep_folders_and_files(self):
+        from app.sdk.pan115_share import share_listed_ids
+
+        ids = share_listed_ids({
+            "list": [
+                {"fid": "folder-1", "dir": True},
+                {"fid": "file-1", "dir": False},
+                {"fid": "file-1", "dir": False},
+            ]
+        })
+        self.assertEqual(ids, ["folder-1", "file-1"])
+
 
 if __name__ == "__main__":
     unittest.main()

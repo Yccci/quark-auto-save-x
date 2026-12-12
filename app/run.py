@@ -2765,7 +2765,7 @@ def _trigger_transfer_plugins(job, account):
 
 @app.route("/api/115/receive_share", methods=["POST"])
 def receive_115_share_folders():
-    """把一个 115 分享根目录里的文件夹转存到选定目录。"""
+    """把当前预览到的 115 分享文件夹和文件转存到选定目录。"""
     if not is_login():
         return jsonify({"success": False, "message": "未登录"})
     payload = request.json if isinstance(request.json, dict) else {}
@@ -2781,14 +2781,14 @@ def receive_115_share_folders():
             ensure_115_save_dir,
             fetch_115_share_detail,
             receive_115_share,
-            share_root_folder_ids,
+            share_listed_ids,
         )
     except ImportError:
         from app.sdk.pan115_share import (
             ensure_115_save_dir,
             fetch_115_share_detail,
             receive_115_share,
-            share_root_folder_ids,
+            share_listed_ids,
         )
     rate = _pan115_rate()
     try:
@@ -2798,11 +2798,11 @@ def receive_115_share_folders():
             rate_limit_seconds=rate,
             cache_ttl_seconds=_clamp_115_list_cache_ttl_seconds(config_data.get("api_115_list_cache_ttl_seconds", 60)),
         )
-        folder_ids = share_root_folder_ids(detail)
-        if not folder_ids:
-            return jsonify({"success": False, "message": "这个分享里没有文件夹"})
+        entry_ids = share_listed_ids(detail)
+        if not entry_ids:
+            return jsonify({"success": False, "message": "当前没有可转存的文件夹或文件"})
         dest_cid = ensure_115_save_dir(cookie, target_path, rate) if target_path else "0"
-        result = receive_115_share(cookie, shareurl, dest_cid, folder_ids, rate)
+        result = receive_115_share(cookie, shareurl, dest_cid, entry_ids, rate)
     except Exception as exc:
         return jsonify({"success": False, "message": str(exc) or "转存失败"})
     return jsonify({"success": True, **result})

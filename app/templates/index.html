@@ -1424,7 +1424,7 @@
                               v-for="(suggestion, suggestionIndex) in smart_param.taskSuggestions.data || []"
                               :key="(suggestion.shareurl || '') + '_' + (suggestion.taskname || '') + '_' + (suggestion.publish_date || '')"
                               class="dropdown-item cursor-pointer"
-                              :class="{ 'has-share-receive': taskProviderOf(task) === '115' && is115ShareUrl(suggestion.shareurl), 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
+                              :class="{ 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
                               @click.prevent="selectSuggestion(task.__originalIndex !== undefined ? task.__originalIndex : index, suggestion)"
                               style="font-size: 14px;"
                               :title="getSuggestionHoverTitle(suggestion, suggestionIndex)"
@@ -1435,7 +1435,6 @@
                                 <template v-if="suggestion.source"><span class="source-badge" :class="suggestion.source.toLowerCase()" :data-publish-date="suggestion.publish_date ? ' · ' + formatPublishDate(suggestion.publish_date, suggestion.pansou_source, suggestion.source) : ''">{{ suggestion.source }}</span></template>
                                 <span v-if="getSuggestionSize(suggestion) > 0" class="suggestion-size">{{ getSuggestionSize(suggestion) | size }}</span>
                               </small>
-                              <button v-if="taskProviderOf(task) === '115' && is115ShareUrl(suggestion.shareurl)" type="button" class="btn btn-outline-primary btn-sm suggestion-receive-btn" @click.stop.prevent="startShareReceive(suggestion)" title="把这个分享里的文件夹转存到 115 目录">转存</button>
                             </div>
                           </div>
                         </div>
@@ -2860,6 +2859,7 @@
                 下一个
               </button>
             </div>
+            <button type="button" class="btn btn-primary btn-sm" v-if="sharePreviewOnly()" @click="startShareReceive()" :disabled="!fileSelect.fileList.length" title="把当前看到的文件夹和文件转存到 115 目录">转存当前内容</button>
             <button type="button" class="btn btn-primary btn-sm" v-if="!sharePreviewOnly()" @click="fileSelect.shareReceive ? confirmShareReceive() : selectCurrentFolder()">
               <span v-if="fileSelect.shareReceive">转存到当前文件夹</span>
               <span v-else-if="fileManager.extract.selectExtractFolderMode">解压到当前文件夹</span>
@@ -2947,7 +2947,7 @@
                           v-for="(suggestion, suggestionIndex) in smart_param.taskSuggestions.data || []"
                           :key="'create-' + (suggestion.shareurl || '') + '_' + (suggestion.taskname || '') + '_' + (suggestion.publish_date || '')"
                           class="dropdown-item cursor-pointer"
-                          :class="{ 'has-share-receive': taskProviderOf(createTask.taskData) === '115' && is115ShareUrl(suggestion.shareurl), 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
+                          :class="{ 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
                           @click.prevent="selectSuggestion(-1, suggestion)"
                           style="font-size: 14px;"
                           :title="getSuggestionHoverTitle(suggestion, suggestionIndex)"
@@ -2958,7 +2958,6 @@
                             <template v-if="suggestion.source"><span class="source-badge" :class="suggestion.source.toLowerCase()" :data-publish-date="suggestion.publish_date ? ' · ' + formatPublishDate(suggestion.publish_date, suggestion.pansou_source, suggestion.source) : ''">{{ suggestion.source }}</span></template>
                             <span v-if="getSuggestionSize(suggestion) > 0" class="suggestion-size">{{ getSuggestionSize(suggestion) | size }}</span>
                           </small>
-                          <button v-if="taskProviderOf(createTask.taskData) === '115' && is115ShareUrl(suggestion.shareurl)" type="button" class="btn btn-outline-primary btn-sm suggestion-receive-btn" @click.stop.prevent="startShareReceive(suggestion)" title="把这个分享里的文件夹转存到 115 目录">转存</button>
                         </div>
                       </div>
                     </div>
@@ -13270,13 +13269,18 @@
             this.smart_param.showSuggestions = false;
           }
         },
-        startShareReceive(suggestion) {
-          if (!suggestion || !this.is115ShareUrl(suggestion.shareurl)) return;
+        startShareReceive() {
+          const shareurl = this.fileSelect.shareurl;
+          if (!this.is115ShareUrl(shareurl)) return;
+          if (!this.fileSelect.fileList || !this.fileSelect.fileList.length) {
+            this.showToast('当前没有可转存的文件夹或文件');
+            return;
+          }
           if (!String(this.formData.cookie_115 || '').trim()) {
             this.showToast('请先在系统配置里扫码登录 115');
             return;
           }
-          this.fileSelect.shareReceive = suggestion.shareurl;
+          this.fileSelect.shareReceive = shareurl;
           this.fileSelect.crossSyncPath = false;
           this.fileSelect.selectShare = false;
           this.fileSelect.moveMode = false;
@@ -13319,7 +13323,7 @@
             }
             const received = response.data.received || 0;
             const duplicated = response.data.duplicated || 0;
-            let message = `已转存 ${received} 个文件夹`;
+            let message = `已转存 ${received} 项`;
             if (duplicated) message += `，${duplicated} 个已经在目标目录`;
             this.showToast(message);
             $('#fileSelectModal').modal('hide');
