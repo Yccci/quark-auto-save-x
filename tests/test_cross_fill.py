@@ -103,6 +103,22 @@ class CrossFillTests(unittest.TestCase):
         self.assertIsNone(run_transfer_plugins(new_job("没有", "a.mkv", 1, "fid", "cid", "/x"), tasks, {"emby": active}))
         self.assertEqual(match_transfer_task(job, tasks)["savepath"], "/剧")
 
+    def test_share_receive_task_uses_chosen_path_and_task_plugins(self):
+        from app.sdk.cross_fill import find_named_task, task_for_share_receive
+
+        tasks = [
+            {"taskname": "剧", "provider": "quark", "savepath": "/夸克", "addition": {"emby": {"media_id": "1"}}},
+            {"taskname": "剧", "provider": "115", "savepath": "/订阅", "addition": {"emby": {"media_id": "9"}}},
+        ]
+        task = task_for_share_receive("剧", "手动/目录", tasks)
+        self.assertEqual(task["savepath"], "手动/目录")
+        self.assertEqual(task["addition"]["emby"]["media_id"], "9")
+        self.assertEqual(tasks[1]["savepath"], "/订阅")
+        self.assertIs(find_named_task("剧", tasks, "115"), tasks[1])
+        missing = task_for_share_receive("", "根下", [])
+        self.assertEqual(missing["savepath"], "根下")
+        self.assertEqual(missing["addition"], {})
+
     def test_plugins_update_the_same_task(self):
         class Plugin:
             is_active = True

@@ -2729,6 +2729,38 @@ def _record_cross_fill_save(job):
         logging.warning(f"跨盘补源写入转存记录失败: {exc}")
 
 
+def _trigger_share_receive_plugins(taskname, target_path):
+    """预览里手动转存成功后，按所属任务的插件配置触发一次。"""
+    from sdk.cross_fill import find_named_task, run_plugins_on_task, task_for_share_receive
+    cfg = Config.read_json(CONFIG_PATH)
+    if not isinstance(cfg, dict):
+        cfg = {}
+    try:
+        plugins, defaults = _load_transfer_plugins(cfg)
+    except Exception as exc:
+        logging.warning(f"预览转存时载入插件失败: {exc}")
+        return False
+    active = [name for name, plugin in (plugins or {}).items() if getattr(plugin, "is_active", False)]
+    if not active:
+        logging.info("预览转存完成，没有启用的插件")
+        return False
+    tasks = cfg.get("tasklist") if isinstance(cfg.get("tasklist"), list) else []
+    task = task_for_share_receive(taskname, target_path, tasks)
+    label = task.get("taskname") or target_path or "115"
+    logging.info(f"预览转存完成，触发插件: {label}")
+    updated = run_plugins_on_task(task, plugins, None, defaults)
+    addition = updated.get("addition") if isinstance(updated, dict) else None
+    live = find_named_task(taskname, tasks, "115")
+    if live is not None and isinstance(addition, dict) and live.get("addition") != addition:
+        live["addition"] = addition
+        Config.write_json(CONFIG_PATH, cfg)
+        memory_tasks = config_data.get("tasklist") if isinstance(config_data, dict) else None
+        memory = find_named_task(taskname, memory_tasks, "115")
+        if memory is not None:
+            memory["addition"] = addition
+    return True
+
+
 def _trigger_transfer_plugins(job, account):
     """传输任务完成后，按所属订阅任务的插件配置触发一次。"""
     from sdk.cross_fill import match_transfer_task, run_transfer_plugins
@@ -2771,6 +2803,7 @@ def receive_115_share_folders():
     payload = request.json if isinstance(request.json, dict) else {}
     shareurl = str(payload.get("shareurl") or "").strip()
     target_path = str(payload.get("target_path") or "").strip().strip("/")
+    taskname = str(payload.get("taskname") or "").strip()
     if not shareurl:
         return jsonify({"success": False, "message": "没有分享链接"})
     cookie, cookie_error = _pan115_cookie()
@@ -2805,7 +2838,13 @@ def receive_115_share_folders():
         result = receive_115_share(cookie, shareurl, dest_cid, entry_ids, rate)
     except Exception as exc:
         return jsonify({"success": False, "message": str(exc) or "转存失败"})
-    return jsonify({"success": True, **result})
+    plugins_triggered = False
+    if int(result.get("received") or 0) > 0:
+        try:
+            plugins_triggered = _trigger_share_receive_plugins(taskname, target_path)
+        except Exception as exc:
+            logging.warning(f"预览转存后触发插件失败: {exc}")
+    return jsonify({"success": True, "plugins_triggered": plugins_triggered, **result})
 
 
 @app.route("/api/file_manager/move_to_115", methods=["POST"])

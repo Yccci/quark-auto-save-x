@@ -467,6 +467,36 @@ def new_job(taskname, file_name, size, quark_fid, target_cid, savepath, **extra)
     return job
 
 
+def find_named_task(taskname, tasks, provider=""):
+    """按任务名找到订阅任务。指定网盘时优先用那个网盘的任务。"""
+    name = str(taskname or "").strip()
+    if not name or not isinstance(tasks, list):
+        return None
+    named = [
+        item for item in tasks
+        if isinstance(item, dict) and str(item.get("taskname") or "").strip() == name
+    ]
+    if provider:
+        for item in named:
+            if str(item.get("provider") or "") == provider:
+                return item
+    return named[0] if named else None
+
+
+def task_for_share_receive(taskname, target_path, tasks):
+    """预览转存给插件用的任务。保存路径用刚选的目录，插件配置仍用原任务的。"""
+    found = find_named_task(taskname, tasks, "115")
+    task = copy.deepcopy(found) if found else {
+        "taskname": str(taskname or "").strip(),
+        "provider": "115",
+        "addition": {},
+    }
+    path = str(target_path or "").strip().strip("/")
+    if path:
+        task["savepath"] = path
+    return task
+
+
 def match_transfer_task(job, tasks):
     """用任务名和保存路径找到这条传输对应的订阅任务。"""
     taskname = str((job or {}).get("taskname") or "").strip()

@@ -3633,6 +3633,7 @@
           moveMode: false, // 是否为移动文件模式
           moveTargetProvider: 'quark',
           shareReceive: '',
+          shareReceiveTaskname: '',
           moveFileIds: [], // 要移动的文件ID列表
           shareAuthor: '' // 选择需转存的文件夹模态框左下角展示用
         },
@@ -4962,6 +4963,7 @@
           this.fileSelect.moveTargetProvider = 'quark';
           this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
+          this.fileSelect.shareReceiveTaskname = '';
           this.fileSelect.crossSyncPath = false;
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
@@ -5084,6 +5086,7 @@
           this.fileSelect.moveTargetProvider = 'quark';
           this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
+          this.fileSelect.shareReceiveTaskname = '';
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
           // 重置z-index
@@ -13280,6 +13283,9 @@
             this.showToast('请先在系统配置里扫码登录 115');
             return;
           }
+          const previewIndex = this.fileSelect.index;
+          const previewTask = previewIndex === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[previewIndex];
+          this.fileSelect.shareReceiveTaskname = previewTask && previewTask.taskname ? previewTask.taskname : '';
           this.fileSelect.shareReceive = shareurl;
           this.fileSelect.crossSyncPath = false;
           this.fileSelect.selectShare = false;
@@ -13314,7 +13320,8 @@
           this.modalLoading = true;
           axios.post('/api/115/receive_share', {
             shareurl: shareurl,
-            target_path: targetPath
+            target_path: targetPath,
+            taskname: this.fileSelect.shareReceiveTaskname || ''
           }).then(response => {
             this.modalLoading = false;
             if (!response.data || !response.data.success) {
@@ -13325,9 +13332,11 @@
             const duplicated = response.data.duplicated || 0;
             let message = `已转存 ${received} 项`;
             if (duplicated) message += `，${duplicated} 个已经在目标目录`;
+            if (response.data.plugins_triggered) message += '，已触发插件';
             this.showToast(message);
             $('#fileSelectModal').modal('hide');
             this.fileSelect.shareReceive = '';
+            this.fileSelect.shareReceiveTaskname = '';
           }).catch(() => {
             this.modalLoading = false;
             this.showToast('转存失败');
@@ -13381,6 +13390,7 @@
             this.fileSelect.moveTargetProvider = 'quark';
             this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
+          this.fileSelect.shareReceiveTaskname = '';
             this.clearFileManagerSelection();
             this.activeTab = 'transfers';
             this.loadCrossFillJobs();
@@ -13457,6 +13467,7 @@
               this.fileSelect.moveMode = false;
               this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
+          this.fileSelect.shareReceiveTaskname = '';
               this.fileSelect.index = null; // 重置index避免后续访问undefined
 
               // 清空选中的项目
@@ -17259,6 +17270,7 @@
           this.fileSelect.moveMode = false;
           this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
+          this.fileSelect.shareReceiveTaskname = '';
 
           // 重置排序状态为默认值
           this.fileSelect.sortBy = "updated_at";
@@ -19129,6 +19141,7 @@
           this.fileSelect.moveTargetProvider = 'quark';
           this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
+          this.fileSelect.shareReceiveTaskname = '';
           this.fileSelect.crossSyncPath = false;
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
@@ -19234,6 +19247,7 @@
           this.fileSelect.moveMode = false;
           this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
+          this.fileSelect.shareReceiveTaskname = '';
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
           // 重置z-index
