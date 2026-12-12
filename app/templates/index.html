@@ -13313,34 +13313,81 @@
           $('#fileSelectModal').modal('show');
           this.getSavepathDetail(0);
         },
-        confirmShareReceive() {
+        async confirmShareReceive() {
           const shareurl = this.fileSelect.shareReceive;
           if (!shareurl) return;
           const targetPath = (this.fileSelect.paths || []).map(item => item.name).join('/');
+          const taskname = this.fileSelect.shareReceiveTaskname || '';
+          const logModal = document.getElementById('logModal');
+          logModal.style.zIndex = '1080';
+          $('#logModal').one('hidden.bs.modal', () => {
+            logModal.style.zIndex = '';
+          });
+          $('#logModal').modal('show');
+          setTimeout(() => {
+            const backdrop = document.querySelector('.modal-backdrop:last-child');
+            if (backdrop) backdrop.style.zIndex = '1075';
+          }, 50);
+          $('#fileSelectModal').modal('hide');
+          this.fileSelect.shareReceive = '';
+          this.fileSelect.shareReceiveTaskname = '';
           this.modalLoading = true;
-          axios.post('/api/115/receive_share', {
-            shareurl: shareurl,
-            target_path: targetPath,
-            taskname: this.fileSelect.shareReceiveTaskname || ''
-          }).then(response => {
-            this.modalLoading = false;
-            if (!response.data || !response.data.success) {
-              this.showToast((response.data && response.data.message) || '转存失败');
+          this.run_log = '';
+          const appendLog = (line) => {
+            this.run_log += line + '\n';
+            this.$nextTick(() => {
+              const modalBody = document.querySelector('#logModal .modal-body');
+              if (modalBody) modalBody.scrollTop = modalBody.scrollHeight;
+            });
+          };
+          try {
+            const response = await fetch('/api/115/receive_share', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                shareurl: shareurl,
+                target_path: targetPath,
+                taskname: taskname
+              })
+            });
+            const contentType = response.headers.get('content-type') || '';
+            if (contentType.includes('application/json')) {
+              const data = await response.json();
+              appendLog((data && data.message) || '转存失败');
+              this.modalLoading = false;
               return;
             }
-            const received = response.data.received || 0;
-            const duplicated = response.data.duplicated || 0;
-            let message = `已转存 ${received} 项`;
-            if (duplicated) message += `，${duplicated} 个已经在目标目录`;
-            if (response.data.plugins_triggered) message += '，已触发插件';
-            this.showToast(message);
-            $('#fileSelectModal').modal('hide');
-            this.fileSelect.shareReceive = '';
-            this.fileSelect.shareReceiveTaskname = '';
-          }).catch(() => {
+            if (!response.ok) {
+              throw new Error('转存失败');
+            }
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let pending = '';
+            while (true) {
+              const { done, value } = await reader.read();
+              pending += decoder.decode(value || new Uint8Array(), { stream: !done });
+              const parts = pending.split('\n');
+              pending = parts.pop() || '';
+              for (const line of parts) {
+                if (!line.startsWith('data:')) continue;
+                const eventData = line.substring(5).trim();
+                if (eventData === '[DONE]') {
+                  this.modalLoading = false;
+                  try { await this.fetchData(); } catch (e) {}
+                  return;
+                }
+                if (eventData) appendLog(eventData);
+              }
+              if (done) {
+                this.modalLoading = false;
+                try { await this.fetchData(); } catch (e) {}
+                break;
+              }
+            }
+          } catch (error) {
+            appendLog((error && error.message) || '转存失败');
             this.modalLoading = false;
-            this.showToast('转存失败');
-          });
+          }
         },
         onMoveTargetProviderChange() {
           if (this.fileSelect.moveTargetProvider === '115' && !String(this.formData.cookie_115 || '').trim()) {

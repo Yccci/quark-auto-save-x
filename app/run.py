@@ -2680,6 +2680,22 @@ def _run_one_cross_fill(job):
 
 
 _transfer_plugin_cache = {"key": None, "plugins": None, "defaults": None}
+_plugin_print_lock = Lock()
+
+
+def _capture_prints(func):
+    """插件用 print 输出运行情况。这里接住这些输出，显示在运行窗口里。"""
+    import io
+    buffer = io.StringIO()
+    with _plugin_print_lock:
+        previous = sys.stdout
+        sys.stdout = buffer
+        try:
+            result = func()
+        finally:
+            sys.stdout = previous
+    lines = [line.rstrip() for line in buffer.getvalue().splitlines() if line.strip()]
+    return result, lines
 
 
 def _load_transfer_plugins(cfg):
@@ -2824,27 +2840,74 @@ def receive_115_share_folders():
             share_listed_ids,
         )
     rate = _pan115_rate()
-    try:
-        detail = fetch_115_share_detail(
-            shareurl,
-            cookie,
-            rate_limit_seconds=rate,
-            cache_ttl_seconds=_clamp_115_list_cache_ttl_seconds(config_data.get("api_115_list_cache_ttl_seconds", 60)),
-        )
-        entry_ids = share_listed_ids(detail)
-        if not entry_ids:
-            return jsonify({"success": False, "message": "当前没有可转存的文件夹或文件"})
-        dest_cid = ensure_115_save_dir(cookie, target_path, rate) if target_path else "0"
-        result = receive_115_share(cookie, shareurl, dest_cid, entry_ids, rate)
-    except Exception as exc:
-        return jsonify({"success": False, "message": str(exc) or "转存失败"})
-    plugins_triggered = False
-    if int(result.get("received") or 0) > 0:
+
+    def emit(text):
+        line = str(text or "").replace("\r", " ").replace("\n", " ").strip()
+        if not line:
+            return ""
+        logging.info(line)
+        return f"data: {line}\n\n"
+
+    def generate_output():
         try:
-            plugins_triggered = _trigger_share_receive_plugins(taskname, target_path)
+            yield emit("开始转存")
+            yield emit(f"目标目录: /{target_path}" if target_path else "目标目录: 根目录")
+            yield emit("正在读取分享内容")
+            detail = fetch_115_share_detail(
+                shareurl,
+                cookie,
+                rate_limit_seconds=rate,
+                cache_ttl_seconds=_clamp_115_list_cache_ttl_seconds(config_data.get("api_115_list_cache_ttl_seconds", 60)),
+            )
+            entry_ids = share_listed_ids(detail)
+            if not entry_ids:
+                yield emit("当前没有可转存的文件夹或文件")
+                yield "data: [DONE]\n\n"
+                return
+            yield emit(f"准备转存 {len(entry_ids)} 项")
+            for item in (detail or {}).get("list") or []:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("file_name") or "").strip()
+                if not name or not str(item.get("fid") or "").strip():
+                    continue
+                kind = "文件夹" if item.get("dir") else "文件"
+                yield emit(f"{kind}: {name}")
+            dest_cid = ensure_115_save_dir(cookie, target_path, rate) if target_path else "0"
+            yield emit("正在转入 115")
+            result = receive_115_share(cookie, shareurl, dest_cid, entry_ids, rate)
+            received = int(result.get("received") or 0)
+            duplicated = int(result.get("duplicated") or 0)
+            summary = f"转存完成，新增 {received} 项"
+            if duplicated:
+                summary += f"，{duplicated} 项已在目录中"
+            yield emit(summary)
+            if received:
+                yield emit("🧩 调用插件")
+                try:
+                    triggered, notes = _capture_prints(
+                        lambda: _trigger_share_receive_plugins(taskname, target_path)
+                    )
+                except Exception as exc:
+                    logging.warning(f"预览转存后触发插件失败: {exc}")
+                    yield emit(f"调用插件失败: {exc}")
+                else:
+                    for note in notes:
+                        logged = emit(note)
+                        if logged:
+                            yield logged
+                    if not triggered:
+                        yield emit("没有启用的插件")
+            else:
+                yield emit("没有新增文件，未调用插件")
         except Exception as exc:
-            logging.warning(f"预览转存后触发插件失败: {exc}")
-    return jsonify({"success": True, "plugins_triggered": plugins_triggered, **result})
+            yield emit(f"转存失败: {exc or '转存失败'}")
+        yield "data: [DONE]\n\n"
+
+    return Response(
+        stream_with_context(generate_output()),
+        content_type="text/event-stream;charset=utf-8",
+    )
 
 
 @app.route("/api/file_manager/move_to_115", methods=["POST"])
