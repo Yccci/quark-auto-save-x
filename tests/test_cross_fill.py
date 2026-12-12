@@ -9,6 +9,7 @@ from app.sdk.cross_fill import (
     cross_fill_settings,
     clear_transit_folder,
     delete_empty_transit_folder,
+    expand_quark_move_selection,
     _SpeedMeter,
     download_to_file,
     execute_job,
@@ -359,6 +360,28 @@ class CrossFillTests(unittest.TestCase):
         account = Account()
         self.assertTrue(delete_empty_transit_folder(account, "剧名"))
         self.assertEqual(account.deleted, ["sub", "task"])
+
+    def test_expand_quark_move_keeps_folder_names(self):
+        class Account:
+            def ls_dir(self, fid):
+                if fid == "show":
+                    return [
+                        {"fid": "ep", "file_name": "01.mkv", "dir": False, "size": 10},
+                        {"fid": "sub", "file_name": "字幕", "dir": True},
+                    ]
+                if fid == "sub":
+                    return [{"fid": "ass", "file_name": "01.ass", "dir": False, "size": 2}]
+                return []
+
+        files, empty = expand_quark_move_selection(Account(), [
+            {"fid": "show", "file_name": "剧名", "dir": True},
+            {"fid": "loose", "file_name": "海报.jpg", "dir": False, "size": 4},
+        ])
+        self.assertEqual(empty, [])
+        self.assertEqual(
+            [(item["file_name"], item["rel_dirs"]) for item in files],
+            [("01.mkv", ["剧名"]), ("01.ass", ["剧名", "字幕"]), ("海报.jpg", [])],
+        )
 
     def test_transit_usage_sums_nested_files_and_clear_keeps_root(self):
         class Account:

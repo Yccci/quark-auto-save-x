@@ -871,6 +871,67 @@ def _remove_empty_transit_children(account, folder_fid, depth=0):
                 continue
 
 
+def _item_file_size(item):
+    try:
+        return max(0, int((item or {}).get("size") or (item or {}).get("file_size") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def expand_quark_move_selection(account, items, depth=0):
+    """把选中的夸克文件和文件夹展开成待传输文件。空文件夹单独返回，方便在 115 建出同样的目录。"""
+    files = []
+    empty_dirs = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        found, empty = _expand_quark_move_item(account, item, [], [], depth)
+        files.extend(found)
+        empty_dirs.extend(empty)
+    return files, empty_dirs
+
+
+def _expand_quark_move_item(account, item, rel_dirs, parent_fids, depth):
+    fid = str((item or {}).get("fid") or "").strip()
+    name = str((item or {}).get("file_name") or "").strip() or "未命名"
+    if not fid:
+        return [], []
+    if not item.get("dir"):
+        return [{
+            "quark_fid": fid,
+            "file_name": name,
+            "size": _item_file_size(item),
+            "rel_dirs": list(rel_dirs),
+            "cleanup_dir_fids": list(reversed(parent_fids)),
+        }], []
+    if depth >= 8:
+        raise RuntimeError(f"文件夹层级过深: {name}")
+    if account is None or not hasattr(account, "ls_dir"):
+        raise RuntimeError(f"无法读取文件夹: {name}")
+    listing = account.ls_dir(fid)
+    if isinstance(listing, dict):
+        raise RuntimeError(str(listing.get("error") or f"无法读取文件夹: {name}"))
+    if not isinstance(listing, list):
+        raise RuntimeError(f"无法读取文件夹: {name}")
+    files = []
+    empty_dirs = []
+    for child in listing:
+        if not isinstance(child, dict):
+            continue
+        found, empty = _expand_quark_move_item(
+            account,
+            child,
+            rel_dirs + [name],
+            parent_fids + [fid],
+            depth + 1,
+        )
+        files.extend(found)
+        empty_dirs.extend(empty)
+    if not files:
+        empty_dirs.append({"fid": fid, "rel_dirs": rel_dirs + [name]})
+    return files, empty_dirs
+
+
 def delete_empty_transit_folder(account, taskname):
     """任务目录里已经没有文件时，删掉任务名这一层。上层「跨盘中转」保留。"""
     if account is None or not hasattr(account, "get_fids") or not hasattr(account, "delete"):

@@ -2656,7 +2656,14 @@ def _run_one_cross_fill(job):
         store.update(job_id, status="failed", cancel=False, message="未配置 115 Cookie", progress=0)
         return
     logging.info(f"跨盘补源后台开始: {file_name}")
-    account = Quark(cookies[0])
+    try:
+        account_index = int((job or {}).get("account_index") or 0)
+    except (TypeError, ValueError):
+        account_index = 0
+    if account_index < 0 or account_index >= len(cookies):
+        store.update(job_id, status="failed", cancel=False, message="夸克账号不存在", progress=0)
+        return
+    account = Quark(cookies[account_index], account_index)
     if not job.get("quark_fid"):
         job = materialize_share_file(account, job, store)
     if not (job or {}).get("quark_fid"):
@@ -2664,7 +2671,7 @@ def _run_one_cross_fill(job):
         logging.info(f"跨盘补源后台结束: {file_name} 未找到中转文件")
         return
     finished = execute_job(job, account, cookie_115, cross_fill_settings(cfg), store)
-    if (finished or {}).get("status") == "done":
+    if (finished or {}).get("status") == "done" and not (finished or job).get("manual_move"):
         if not (finished or job).get("keep_source"):
             delete_empty_transit_folder(account, (finished or {}).get("taskname"))
             _record_cross_fill_save(finished or job)
@@ -2754,6 +2761,93 @@ def _trigger_transfer_plugins(job, account):
     if matched and matched.get("addition") != addition:
         matched["addition"] = addition
         Config.write_json(CONFIG_PATH, fresh)
+
+
+@app.route("/api/file_manager/move_to_115", methods=["POST"])
+def file_manager_move_to_115():
+    """把夸克文件整理里选中的文件和文件夹加入传输队列。传到 115 后仍保留夸克原文件。"""
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    payload = request.json if isinstance(request.json, dict) else {}
+    items = payload.get("items") if isinstance(payload.get("items"), list) else []
+    if not items:
+        return jsonify({"success": False, "message": "没有选择要移动的项目"})
+    cookie_115, cookie_error = _pan115_cookie()
+    if cookie_error:
+        return jsonify({"success": False, "message": cookie_error})
+    try:
+        account_index = int(payload.get("account_index") or 0)
+    except (TypeError, ValueError):
+        account_index = 0
+    cookies = config_data.get("cookie") if isinstance(config_data.get("cookie"), list) else []
+    if account_index < 0 or account_index >= len(cookies) or not str(cookies[account_index] or "").strip():
+        return jsonify({"success": False, "message": "夸克账号不存在"})
+    target_path = str(payload.get("target_path") or "").strip().strip("/")
+    try:
+        from sdk.cross_fill import expand_quark_move_selection, get_store, new_job
+        from sdk.pan115_share import ensure_115_save_dir
+    except ImportError:
+        from app.sdk.cross_fill import expand_quark_move_selection, get_store, new_job
+        from app.sdk.pan115_share import ensure_115_save_dir
+    account = Quark(cookies[account_index], account_index)
+    try:
+        files, empty_dirs = expand_quark_move_selection(account, items)
+    except Exception as exc:
+        return jsonify({"success": False, "message": str(exc) or "读取夸克文件夹失败"})
+    rate = _pan115_rate()
+    folder_ids = {}
+
+    def dest_cid(rel_dirs):
+        parts = [target_path] if target_path else []
+        parts.extend([part for part in rel_dirs if str(part or "").strip()])
+        key = "/".join(parts)
+        if key in folder_ids:
+            return folder_ids[key]
+        folder_ids[key] = ensure_115_save_dir(cookie_115, key, rate) if key else "0"
+        return folder_ids[key]
+
+    try:
+        for entry in empty_dirs:
+            dest_cid(entry.get("rel_dirs") or [])
+    except Exception as exc:
+        return jsonify({"success": False, "message": str(exc) or "创建 115 目录失败"})
+    store = get_store()
+    active = {
+        str(job.get("quark_fid") or "")
+        for job in store.list_jobs()
+        if job.get("status") in ("queued", "downloading", "uploading")
+    }
+    queued = 0
+    skipped = 0
+    try:
+        for item in files:
+            fid = str(item.get("quark_fid") or "")
+            if not fid:
+                continue
+            if fid in active:
+                skipped += 1
+                continue
+            rel_dirs = item.get("rel_dirs") or []
+            cid = dest_cid(rel_dirs)
+            savepath = "/".join([part for part in ([target_path] + list(rel_dirs)) if part])
+            job = new_job("文件整理", item.get("file_name"), item.get("size"), fid, cid, savepath)
+            job["manual_move"] = True
+            job["keep_source"] = True
+            job["account_index"] = account_index
+            job["message"] = "已加入传输队列"
+            store.upsert(job)
+            active.add(fid)
+            queued += 1
+    except Exception as exc:
+        return jsonify({"success": False, "message": str(exc) or "创建 115 目录失败", "queued": queued})
+    if not queued and not empty_dirs:
+        return jsonify({"success": False, "message": "没有可以移动的文件"})
+    return jsonify({
+        "success": True,
+        "queued": queued,
+        "skipped": skipped,
+        "emptied": len(empty_dirs),
+    })
 
 
 def start_cross_fill_worker():

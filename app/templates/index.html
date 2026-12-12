@@ -2042,7 +2042,7 @@
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="refreshCrossFill">刷新</button>
               </div>
             </div>
-            <div class="text-muted mb-2" style="font-size: 0.85rem;">这里只显示跨盘补源。115 任务勾选之后，缺的集会从夸克下载再上传到 115。同一时间只传一个文件，结束后临时文件会删除。</div>
+            <div class="text-muted mb-2" style="font-size: 0.85rem;">这里显示传到 115 的进度。包括 115 任务的缺集，以及从夸克文件整理移动过去的文件和文件夹。</div>
             <div v-if="crossFillPaused" class="text-warning mb-2" style="font-size: 0.85rem;">115 上传限流，暂停中。</div>
             <div v-if="!crossFillJobs.length" class="text-muted">还没有传输任务</div>
             <div v-else class="table-responsive">
@@ -2670,6 +2670,12 @@
           <div class="modal-body small">
             <div class="alert alert-warning" v-if="fileSelect.error" v-html="fileSelect.error"></div>
             <div v-else>
+              <div class="mb-2" v-if="fileSelect.moveMode && fileManager.provider !== '115'">
+                <select class="form-control" style="max-width: 200px;" v-model="fileSelect.moveTargetProvider" @change="onMoveTargetProviderChange">
+                  <option value="quark">移动到夸克网盘</option>
+                  <option value="115">移动到 115 网盘</option>
+                </select>
+              </div>
               <!-- 面包屑导航 -->
               <nav aria-label="breadcrumb" v-if="fileSelect.selectDir">
                 <ol class="breadcrumb">
@@ -2871,7 +2877,7 @@
               <span v-else-if="fileSelect.crossSyncPath">同步到当前文件夹</span>
               <span v-else>{{fileSelect.selectShare ? '转存当前文件夹' : '保存到当前文件夹'}}</span>
             </button>
-            <button type="button" class="btn btn-primary btn-sm" v-if="fileSelect.moveMode" @click="moveFilesToCurrentFolder(true)"><span class="btn-text">移动并前往当前文件夹</span></button>
+            <button type="button" class="btn btn-primary btn-sm" v-if="fileSelect.moveMode && fileSelect.moveTargetProvider !== '115'" @click="moveFilesToCurrentFolder(true)"><span class="btn-text">移动并前往当前文件夹</span></button>
             <button type="button" class="btn btn-primary btn-sm" v-if="!fileSelect.crossSyncPath && !fileSelect.selectShare && !fileSelect.moveMode && !fileManager.extract.selectExtractFolderMode && fileSelect.index === -1 && createTask.taskData.taskname" @click="selectCurrentFolder(true)">保存到当前位置的「<span class="badge badge-light" v-html="generateCustomFolderPath(createTask.taskData)"></span>」文件夹</button>
             <button type="button" class="btn btn-primary btn-sm" v-if="!fileSelect.crossSyncPath && !fileSelect.selectShare && !fileSelect.moveMode && !fileManager.extract.selectExtractFolderMode && fileSelect.index !== null && fileSelect.index >= 0 && formData.tasklist[fileSelect.index]" @click="selectCurrentFolder(true)">保存到当前位置的「<span class="badge badge-light" v-html="formData.tasklist[fileSelect.index].taskname"></span>」文件夹</button>
           </div>
@@ -3649,6 +3655,7 @@
           previewFolderId: null, // 文件整理命名预览当前浏览目录（独立于主页面 currentFolder）
           crossSyncPath: false,
           moveMode: false, // 是否为移动文件模式
+          moveTargetProvider: 'quark',
           moveFileIds: [], // 要移动的文件ID列表
           shareAuthor: '' // 选择需转存的文件夹模态框左下角展示用
         },
@@ -4976,6 +4983,7 @@
           this.fileSelectTotalHover = false;
           // 重置移动模式相关参数
           this.fileSelect.moveMode = false;
+          this.fileSelect.moveTargetProvider = 'quark';
           this.fileSelect.moveFileIds = [];
           this.fileSelect.crossSyncPath = false;
           // 重置选择解压目标文件夹模式
@@ -5096,6 +5104,7 @@
           this.fileSelectTotalHover = false;
           // 重置移动模式相关参数
           this.fileSelect.moveMode = false;
+          this.fileSelect.moveTargetProvider = 'quark';
           this.fileSelect.moveFileIds = [];
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
@@ -12692,7 +12701,8 @@
               account_index: accountIndex
             };
           }
-          if (this.fileSelect.crossSyncPath || ((modalType === 'move' || modalType === 'preview-filemanager') && this.fileManager.provider === '115')) {
+          const browsing115 = (modalType === 'move' || modalType === 'preview-filemanager') && this.fileManager.provider === '115';
+          if (this.fileSelect.crossSyncPath || browsing115 || (this.fileSelect.moveMode && this.fileSelect.moveTargetProvider === '115')) {
             params.provider = '115';
           }
           axios.get('/get_savepath_detail', {
@@ -13287,6 +13297,61 @@
             this.smart_param.showSuggestions = false;
           }
         },
+        onMoveTargetProviderChange() {
+          if (this.fileSelect.moveTargetProvider === '115' && !String(this.formData.cookie_115 || '').trim()) {
+            this.showToast('请先在系统配置里扫码登录 115');
+            this.fileSelect.moveTargetProvider = 'quark';
+            return;
+          }
+          this.fileSelect.paths = [];
+          this.fileSelect.fileList = [];
+          this.fileSelect.error = undefined;
+          this.getSavepathDetail(0);
+        },
+        queueMoveTo115() {
+          if (!String(this.formData.cookie_115 || '').trim()) {
+            this.showToast('请先在系统配置里扫码登录 115');
+            return;
+          }
+          const items = (this.fileSelect.moveFileIds || []).map(fid => {
+            const fromList = (this.fileManager.fileList || []).find(file => file.fid === fid);
+            const info = fromList || this.getFileManagerItemInfo(fid);
+            return {
+              fid: fid,
+              file_name: info.file_name || '',
+              dir: !!info.dir,
+              size: info.size || info.file_size || 0
+            };
+          });
+          const targetPath = (this.fileSelect.paths || []).map(item => item.name).join('/');
+          this.modalLoading = true;
+          axios.post('/api/file_manager/move_to_115', {
+            items: items,
+            account_index: this.fileManager.selectedAccountIndex,
+            target_path: targetPath
+          }).then(response => {
+            this.modalLoading = false;
+            if (!response.data || !response.data.success) {
+              this.showToast((response.data && response.data.message) || '移动失败');
+              return;
+            }
+            const queued = response.data.queued || 0;
+            const skipped = response.data.skipped || 0;
+            let message = queued ? `已加入传输队列 ${queued} 个文件，夸克原文件会保留` : '已在 115 建好对应文件夹，夸克原文件会保留';
+            if (skipped) message += `，跳过 ${skipped} 个已在队列中的文件`;
+            this.showToast(message);
+            $('#fileSelectModal').modal('hide');
+            this.fileSelect.moveMode = false;
+            this.fileSelect.moveTargetProvider = 'quark';
+            this.fileSelect.moveFileIds = [];
+            this.clearFileManagerSelection();
+            this.activeTab = 'transfers';
+            this.loadCrossFillJobs();
+          }).catch(() => {
+            this.modalLoading = false;
+            this.showToast('移动失败');
+          });
+        },
         // 移动文件或文件夹到当前文件夹（navigateToTarget 为 true 时移动后导航到目标文件夹）
         moveFilesToCurrentFolder(navigateToTarget = false) {
           if (!this.fileSelect.moveFileIds || this.fileSelect.moveFileIds.length === 0) {
@@ -13303,11 +13368,21 @@
           const sourceFolderId = this.fileManager.currentFolder || "0";
 
           const fileCount = this.fileSelect.moveFileIds.length;
-          const confirmMessage = fileCount === 1
-            ? '确定要移动此项目吗？'
-            : `确定要移动选中的 ${fileCount} 个项目吗？`;
+          const movingTo115 = this.fileSelect.moveTargetProvider === '115' && this.fileManager.provider !== '115';
+          const confirmMessage = movingTo115
+            ? (fileCount === 1
+              ? '确定要把此项目传到 115 吗？夸克上的原文件会保留。'
+              : `确定要把选中的 ${fileCount} 个项目传到 115 吗？夸克上的原文件会保留。`)
+            : (fileCount === 1
+              ? '确定要移动此项目吗？'
+              : `确定要移动选中的 ${fileCount} 个项目吗？`);
 
           if (!confirm(confirmMessage)) {
+            return;
+          }
+
+          if (this.fileSelect.moveTargetProvider === '115' && this.fileManager.provider !== '115') {
+            this.queueMoveTo115(targetFolderId);
             return;
           }
 
@@ -17062,6 +17137,7 @@
         startMoveFile(file) {
           // 设置移动模式相关参数
           this.fileSelect.moveMode = true;
+          this.fileSelect.moveTargetProvider = 'quark';
           this.fileSelect.moveFileIds = this.fileManager.selectedFiles.length > 0 && this.fileManager.selectedFiles.includes(file.fid)
             ? this.fileManager.selectedFiles
             : [file.fid];
@@ -19030,6 +19106,7 @@
           this.fileSelectTotalHover = false;
           // 重置移动模式相关参数
           this.fileSelect.moveMode = false;
+          this.fileSelect.moveTargetProvider = 'quark';
           this.fileSelect.moveFileIds = [];
           this.fileSelect.crossSyncPath = false;
           // 重置选择解压目标文件夹模式
