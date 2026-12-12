@@ -2763,6 +2763,51 @@ def _trigger_transfer_plugins(job, account):
         Config.write_json(CONFIG_PATH, fresh)
 
 
+@app.route("/api/115/receive_share", methods=["POST"])
+def receive_115_share_folders():
+    """把一个 115 分享根目录里的文件夹转存到选定目录。"""
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    payload = request.json if isinstance(request.json, dict) else {}
+    shareurl = str(payload.get("shareurl") or "").strip()
+    target_path = str(payload.get("target_path") or "").strip().strip("/")
+    if not shareurl:
+        return jsonify({"success": False, "message": "没有分享链接"})
+    cookie, cookie_error = _pan115_cookie()
+    if cookie_error:
+        return jsonify({"success": False, "message": cookie_error})
+    try:
+        from sdk.pan115_share import (
+            ensure_115_save_dir,
+            fetch_115_share_detail,
+            receive_115_share,
+            share_root_folder_ids,
+        )
+    except ImportError:
+        from app.sdk.pan115_share import (
+            ensure_115_save_dir,
+            fetch_115_share_detail,
+            receive_115_share,
+            share_root_folder_ids,
+        )
+    rate = _pan115_rate()
+    try:
+        detail = fetch_115_share_detail(
+            shareurl,
+            cookie,
+            rate_limit_seconds=rate,
+            cache_ttl_seconds=_clamp_115_list_cache_ttl_seconds(config_data.get("api_115_list_cache_ttl_seconds", 60)),
+        )
+        folder_ids = share_root_folder_ids(detail)
+        if not folder_ids:
+            return jsonify({"success": False, "message": "这个分享里没有文件夹"})
+        dest_cid = ensure_115_save_dir(cookie, target_path, rate) if target_path else "0"
+        result = receive_115_share(cookie, shareurl, dest_cid, folder_ids, rate)
+    except Exception as exc:
+        return jsonify({"success": False, "message": str(exc) or "转存失败"})
+    return jsonify({"success": True, **result})
+
+
 @app.route("/api/file_manager/move_to_115", methods=["POST"])
 def file_manager_move_to_115():
     """把夸克文件整理里选中的文件和文件夹加入传输队列。传到 115 后仍保留夸克原文件。"""

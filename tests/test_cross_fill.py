@@ -736,6 +736,18 @@ class CrossFillTests(unittest.TestCase):
         )
         self.assertEqual(listed["share_total_size"], 1200)
 
+    def test_share_root_folder_ids_skip_files(self):
+        from app.sdk.pan115_share import share_root_folder_ids
+
+        ids = share_root_folder_ids({
+            "list": [
+                {"fid": "folder-1", "dir": True, "file_name": "第一季"},
+                {"fid": "file-1", "dir": False, "file_name": "01.mkv"},
+                {"fid": "folder-1", "dir": True, "file_name": "第一季"},
+            ]
+        })
+        self.assertEqual(ids, ["folder-1"])
+
 
 if __name__ == "__main__":
     unittest.main()

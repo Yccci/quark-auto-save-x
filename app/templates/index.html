@@ -1424,7 +1424,7 @@
                               v-for="(suggestion, suggestionIndex) in smart_param.taskSuggestions.data || []"
                               :key="(suggestion.shareurl || '') + '_' + (suggestion.taskname || '') + '_' + (suggestion.publish_date || '')"
                               class="dropdown-item cursor-pointer"
-                              :class="{ 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
+                              :class="{ 'has-share-receive': taskProviderOf(task) === '115' && is115ShareUrl(suggestion.shareurl), 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
                               @click.prevent="selectSuggestion(task.__originalIndex !== undefined ? task.__originalIndex : index, suggestion)"
                               style="font-size: 14px;"
                               :title="getSuggestionHoverTitle(suggestion, suggestionIndex)"
@@ -1435,6 +1435,7 @@
                                 <template v-if="suggestion.source"><span class="source-badge" :class="suggestion.source.toLowerCase()" :data-publish-date="suggestion.publish_date ? ' · ' + formatPublishDate(suggestion.publish_date, suggestion.pansou_source, suggestion.source) : ''">{{ suggestion.source }}</span></template>
                                 <span v-if="getSuggestionSize(suggestion) > 0" class="suggestion-size">{{ getSuggestionSize(suggestion) | size }}</span>
                               </small>
+                              <button v-if="taskProviderOf(task) === '115' && is115ShareUrl(suggestion.shareurl)" type="button" class="btn btn-outline-primary btn-sm suggestion-receive-btn" @click.stop.prevent="startShareReceive(suggestion)" title="把这个分享里的文件夹转存到 115 目录">转存</button>
                             </div>
                           </div>
                         </div>
@@ -2645,6 +2646,7 @@
           <div class="modal-header">
             <h5 class="modal-title" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">
               <span v-if="fileSelect.previewRegex" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">{{ namingModeLabel(previewNamingTask()) }}预览</span>
+              <span v-else-if="fileSelect.selectDir && fileSelect.shareReceive" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">选择转存到的文件夹</span>
               <span v-else-if="fileSelect.selectDir && sharePreviewOnly()" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">预览分享内容</span>
               <span v-else-if="fileSelect.selectDir" style="font-weight: 600; font-family: inherit; letter-spacing: normal;">选择{{fileManager.extract.selectExtractFolderMode ? '解压到的' : (fileSelect.moveMode ? '移动到的' : (fileSelect.crossSyncPath ? '同步到的' : (fileSelect.selectShare ? '需转存的' : '保存到的')))}}文件夹</span>
               <span v-else style="font-weight: 600; font-family: inherit; letter-spacing: normal;">选择起始文件</span>
@@ -2858,15 +2860,16 @@
                 下一个
               </button>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" v-if="!sharePreviewOnly()" @click="selectCurrentFolder()">
-              <span v-if="fileManager.extract.selectExtractFolderMode">解压到当前文件夹</span>
+            <button type="button" class="btn btn-primary btn-sm" v-if="!sharePreviewOnly()" @click="fileSelect.shareReceive ? confirmShareReceive() : selectCurrentFolder()">
+              <span v-if="fileSelect.shareReceive">转存到当前文件夹</span>
+              <span v-else-if="fileManager.extract.selectExtractFolderMode">解压到当前文件夹</span>
               <span v-else-if="fileSelect.moveMode">移动到当前文件夹</span>
               <span v-else-if="fileSelect.crossSyncPath">同步到当前文件夹</span>
               <span v-else>{{fileSelect.selectShare ? '转存当前文件夹' : '保存到当前文件夹'}}</span>
             </button>
             <button type="button" class="btn btn-primary btn-sm" v-if="fileSelect.moveMode && fileSelect.moveTargetProvider !== '115'" @click="moveFilesToCurrentFolder(true)"><span class="btn-text">移动并前往当前文件夹</span></button>
-            <button type="button" class="btn btn-primary btn-sm" v-if="!fileSelect.crossSyncPath && !fileSelect.selectShare && !fileSelect.moveMode && !fileManager.extract.selectExtractFolderMode && fileSelect.index === -1 && createTask.taskData.taskname" @click="selectCurrentFolder(true)">保存到当前位置的「<span class="badge badge-light" v-html="generateCustomFolderPath(createTask.taskData)"></span>」文件夹</button>
-            <button type="button" class="btn btn-primary btn-sm" v-if="!fileSelect.crossSyncPath && !fileSelect.selectShare && !fileSelect.moveMode && !fileManager.extract.selectExtractFolderMode && fileSelect.index !== null && fileSelect.index >= 0 && formData.tasklist[fileSelect.index]" @click="selectCurrentFolder(true)">保存到当前位置的「<span class="badge badge-light" v-html="formData.tasklist[fileSelect.index].taskname"></span>」文件夹</button>
+            <button type="button" class="btn btn-primary btn-sm" v-if="!fileSelect.shareReceive && !fileSelect.crossSyncPath && !fileSelect.selectShare && !fileSelect.moveMode && !fileManager.extract.selectExtractFolderMode && fileSelect.index === -1 && createTask.taskData.taskname" @click="selectCurrentFolder(true)">保存到当前位置的「<span class="badge badge-light" v-html="generateCustomFolderPath(createTask.taskData)"></span>」文件夹</button>
+            <button type="button" class="btn btn-primary btn-sm" v-if="!fileSelect.shareReceive && !fileSelect.crossSyncPath && !fileSelect.selectShare && !fileSelect.moveMode && !fileManager.extract.selectExtractFolderMode && fileSelect.index !== null && fileSelect.index >= 0 && formData.tasklist[fileSelect.index]" @click="selectCurrentFolder(true)">保存到当前位置的「<span class="badge badge-light" v-html="formData.tasklist[fileSelect.index].taskname"></span>」文件夹</button>
           </div>
           <div class="modal-footer" v-if="!fileSelect.selectDir && !fileSelect.previewRegex">
             <div class="file-selection-info mr-auto" style="color: var(--dark-text-color); font-size: 0.875rem; line-height: 1.5;">
@@ -2944,7 +2947,7 @@
                           v-for="(suggestion, suggestionIndex) in smart_param.taskSuggestions.data || []"
                           :key="'create-' + (suggestion.shareurl || '') + '_' + (suggestion.taskname || '') + '_' + (suggestion.publish_date || '')"
                           class="dropdown-item cursor-pointer"
-                          :class="{ 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
+                          :class="{ 'has-share-receive': taskProviderOf(createTask.taskData) === '115' && is115ShareUrl(suggestion.shareurl), 'current-suggestion': isCurrentSuggestion(suggestion), 'same-sharer-suggestion': isSameSharerSuggestion(suggestion), 'preferred-sharer-suggestion': isPreferredSharerSuggestion(suggestion) }"
                           @click.prevent="selectSuggestion(-1, suggestion)"
                           style="font-size: 14px;"
                           :title="getSuggestionHoverTitle(suggestion, suggestionIndex)"
@@ -2955,6 +2958,7 @@
                             <template v-if="suggestion.source"><span class="source-badge" :class="suggestion.source.toLowerCase()" :data-publish-date="suggestion.publish_date ? ' · ' + formatPublishDate(suggestion.publish_date, suggestion.pansou_source, suggestion.source) : ''">{{ suggestion.source }}</span></template>
                             <span v-if="getSuggestionSize(suggestion) > 0" class="suggestion-size">{{ getSuggestionSize(suggestion) | size }}</span>
                           </small>
+                          <button v-if="taskProviderOf(createTask.taskData) === '115' && is115ShareUrl(suggestion.shareurl)" type="button" class="btn btn-outline-primary btn-sm suggestion-receive-btn" @click.stop.prevent="startShareReceive(suggestion)" title="把这个分享里的文件夹转存到 115 目录">转存</button>
                         </div>
                       </div>
                     </div>
@@ -3629,6 +3633,7 @@
           crossSyncPath: false,
           moveMode: false, // 是否为移动文件模式
           moveTargetProvider: 'quark',
+          shareReceive: '',
           moveFileIds: [], // 要移动的文件ID列表
           shareAuthor: '' // 选择需转存的文件夹模态框左下角展示用
         },
@@ -4957,6 +4962,7 @@
           this.fileSelect.moveMode = false;
           this.fileSelect.moveTargetProvider = 'quark';
           this.fileSelect.moveFileIds = [];
+          this.fileSelect.shareReceive = '';
           this.fileSelect.crossSyncPath = false;
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
@@ -5078,6 +5084,7 @@
           this.fileSelect.moveMode = false;
           this.fileSelect.moveTargetProvider = 'quark';
           this.fileSelect.moveFileIds = [];
+          this.fileSelect.shareReceive = '';
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
           // 重置z-index
@@ -12668,7 +12675,7 @@
             };
           }
           const browsing115 = (modalType === 'move' || modalType === 'preview-filemanager') && this.fileManager.provider === '115';
-          if (this.fileSelect.crossSyncPath || browsing115 || (this.fileSelect.moveMode && this.fileSelect.moveTargetProvider === '115')) {
+          if (this.fileSelect.shareReceive || this.fileSelect.crossSyncPath || browsing115 || (this.fileSelect.moveMode && this.fileSelect.moveTargetProvider === '115')) {
             params.provider = '115';
           }
           axios.get('/get_savepath_detail', {
@@ -13263,6 +13270,65 @@
             this.smart_param.showSuggestions = false;
           }
         },
+        startShareReceive(suggestion) {
+          if (!suggestion || !this.is115ShareUrl(suggestion.shareurl)) return;
+          if (!String(this.formData.cookie_115 || '').trim()) {
+            this.showToast('请先在系统配置里扫码登录 115');
+            return;
+          }
+          this.fileSelect.shareReceive = suggestion.shareurl;
+          this.fileSelect.crossSyncPath = false;
+          this.fileSelect.selectShare = false;
+          this.fileSelect.moveMode = false;
+          this.fileSelect.selectDir = true;
+          this.fileSelect.previewRegex = false;
+          this.fileSelect.error = undefined;
+          this.fileSelect.fileList = [];
+          this.fileSelect.paths = [];
+          this.fileSelect.index = null;
+          this.fileSelect.sortBy = 'updated_at';
+          this.fileSelect.sortOrder = 'desc';
+          const fileSelectModal = document.getElementById('fileSelectModal');
+          fileSelectModal.setAttribute('data-modal-type', 'share-receive');
+          const createTaskModal = document.getElementById('createTaskModal');
+          if (createTaskModal && createTaskModal.classList.contains('show')) {
+            fileSelectModal.style.zIndex = '1060';
+            setTimeout(() => {
+              const backdrop = document.querySelector('.modal-backdrop:last-child');
+              if (backdrop) backdrop.style.zIndex = '1055';
+            }, 50);
+          } else {
+            fileSelectModal.style.zIndex = '';
+          }
+          $('#fileSelectModal').modal('show');
+          this.getSavepathDetail(0);
+        },
+        confirmShareReceive() {
+          const shareurl = this.fileSelect.shareReceive;
+          if (!shareurl) return;
+          const targetPath = (this.fileSelect.paths || []).map(item => item.name).join('/');
+          this.modalLoading = true;
+          axios.post('/api/115/receive_share', {
+            shareurl: shareurl,
+            target_path: targetPath
+          }).then(response => {
+            this.modalLoading = false;
+            if (!response.data || !response.data.success) {
+              this.showToast((response.data && response.data.message) || '转存失败');
+              return;
+            }
+            const received = response.data.received || 0;
+            const duplicated = response.data.duplicated || 0;
+            let message = `已转存 ${received} 个文件夹`;
+            if (duplicated) message += `，${duplicated} 个已经在目标目录`;
+            this.showToast(message);
+            $('#fileSelectModal').modal('hide');
+            this.fileSelect.shareReceive = '';
+          }).catch(() => {
+            this.modalLoading = false;
+            this.showToast('转存失败');
+          });
+        },
         onMoveTargetProviderChange() {
           if (this.fileSelect.moveTargetProvider === '115' && !String(this.formData.cookie_115 || '').trim()) {
             this.showToast('请先在系统配置里扫码登录 115');
@@ -13310,6 +13376,7 @@
             this.fileSelect.moveMode = false;
             this.fileSelect.moveTargetProvider = 'quark';
             this.fileSelect.moveFileIds = [];
+          this.fileSelect.shareReceive = '';
             this.clearFileManagerSelection();
             this.activeTab = 'transfers';
             this.loadCrossFillJobs();
@@ -13385,6 +13452,7 @@
               // 重置移动模式相关参数
               this.fileSelect.moveMode = false;
               this.fileSelect.moveFileIds = [];
+          this.fileSelect.shareReceive = '';
               this.fileSelect.index = null; // 重置index避免后续访问undefined
 
               // 清空选中的项目
@@ -17186,6 +17254,7 @@
           this.fileSelect.index = -1;
           this.fileSelect.moveMode = false;
           this.fileSelect.moveFileIds = [];
+          this.fileSelect.shareReceive = '';
 
           // 重置排序状态为默认值
           this.fileSelect.sortBy = "updated_at";
@@ -19055,6 +19124,7 @@
           this.fileSelect.moveMode = false;
           this.fileSelect.moveTargetProvider = 'quark';
           this.fileSelect.moveFileIds = [];
+          this.fileSelect.shareReceive = '';
           this.fileSelect.crossSyncPath = false;
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
@@ -19159,6 +19229,7 @@
           // 重置移动模式相关参数
           this.fileSelect.moveMode = false;
           this.fileSelect.moveFileIds = [];
+          this.fileSelect.shareReceive = '';
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
           // 重置z-index
