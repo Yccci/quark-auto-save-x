@@ -1477,8 +1477,11 @@
                     <label class="col-sm-2 col-form-label">保存路径</label>
                     <div class="col-sm-10">
                       <div class="input-group">
-                        <div class="input-group-prepend" v-if="savePathPresetOptions.length">
-                          <select class="form-control save-path-preset-select" :value="activeSavePathPresetKeyword(task)" :data-preset="activeSavePathPresetKeyword(task)" title="选择预设，按对应路径和任务名称填充保存路径" @mousedown="prepareSavePathPresetSelect" @change="applySavePathPreset(task, $event)" @blur="resetSavePathPresetSelect">
+                        <div class="input-group-prepend" v-if="taskProviderOf(task) !== '115' || savePathPresetOptions.length">
+                          <div class="input-group-text" v-if="taskProviderOf(task) !== '115'" title="不保存到预设目录。文件先存到夸克的跨盘中转目录，传到 115 后删除">
+                            <input type="checkbox" v-model="task.transit_only" @change="onTransitOnlyToggle(task)">&nbsp;仅中转
+                          </div>
+                          <select v-if="savePathPresetOptions.length" class="form-control save-path-preset-select" :value="activeSavePathPresetKeyword(task)" :data-preset="activeSavePathPresetKeyword(task)" title="选择预设，按对应路径和任务名称填充保存路径" @mousedown="prepareSavePathPresetSelect" @change="applySavePathPreset(task, $event)" @blur="resetSavePathPresetSelect">
                             <option v-for="(preset, presetOptionIndex) in savePathPresetOptions" :key="preset.keyword + '-' + presetOptionIndex" :value="preset.keyword">{{ preset.keyword }}</option>
                           </select>
                         </div>
@@ -1524,7 +1527,7 @@
                       <div class="input-group">
                         <div class="input-group-prepend">
                           <div class="input-group-text">
-                            <input type="checkbox" v-model="task.cross_sync" @change="onCrossSyncToggle(task)">
+                            <input type="checkbox" v-model="task.cross_sync" :disabled="!!task.transit_only" @change="onCrossSyncToggle(task)">
                           </div>
                         </div>
                         <input type="text" class="form-control" v-model="task.cross_sync_path" placeholder="默认和保存路径相同" @input="markCrossSyncPathManual(task)">
@@ -3000,8 +3003,11 @@
                 <label class="col-sm-2 col-form-label">保存路径</label>
                 <div class="col-sm-10">
                   <div class="input-group">
-                    <div class="input-group-prepend" v-if="savePathPresetOptions.length">
-                      <select class="form-control save-path-preset-select" :value="activeSavePathPresetKeyword(createTask.taskData)" :data-preset="activeSavePathPresetKeyword(createTask.taskData)" title="选择预设，按对应路径和任务名称填充保存路径" @mousedown="prepareSavePathPresetSelect" @change="applySavePathPreset(createTask.taskData, $event)" @blur="resetSavePathPresetSelect">
+                    <div class="input-group-prepend" v-if="taskProviderOf(createTask.taskData) !== '115' || savePathPresetOptions.length">
+                      <div class="input-group-text" v-if="taskProviderOf(createTask.taskData) !== '115'" title="不保存到预设目录。文件先存到夸克的跨盘中转目录，传到 115 后删除">
+                        <input type="checkbox" v-model="createTask.taskData.transit_only" @change="onTransitOnlyToggle(createTask.taskData)">&nbsp;仅中转
+                      </div>
+                      <select v-if="savePathPresetOptions.length" class="form-control save-path-preset-select" :value="activeSavePathPresetKeyword(createTask.taskData)" :data-preset="activeSavePathPresetKeyword(createTask.taskData)" title="选择预设，按对应路径和任务名称填充保存路径" @mousedown="prepareSavePathPresetSelect" @change="applySavePathPreset(createTask.taskData, $event)" @blur="resetSavePathPresetSelect">
                         <option v-for="(preset, presetOptionIndex) in savePathPresetOptions" :key="'create-' + preset.keyword + '-' + presetOptionIndex" :value="preset.keyword">{{ preset.keyword }}</option>
                       </select>
                     </div>
@@ -3047,7 +3053,7 @@
                   <div class="input-group">
                     <div class="input-group-prepend">
                       <div class="input-group-text">
-                        <input type="checkbox" v-model="createTask.taskData.cross_sync" @change="onCrossSyncToggle(createTask.taskData)">
+                        <input type="checkbox" v-model="createTask.taskData.cross_sync" :disabled="!!createTask.taskData.transit_only" @change="onCrossSyncToggle(createTask.taskData)">
                       </div>
                     </div>
                     <input type="text" class="form-control" v-model="createTask.taskData.cross_sync_path" placeholder="默认和保存路径相同" @input="markCrossSyncPathManual(createTask.taskData)">
@@ -3504,6 +3510,7 @@
           provider: "115",
           quality_priority: "ultra",
           cross_fill: false,
+          transit_only: false,
           cross_sync: false,
           cross_sync_path: "",
           cross_sync_path_manual: false,
@@ -3994,6 +4001,7 @@
             execution_mode: "auto",
             quality_priority: "ultra",
             cross_fill: false,
+            transit_only: false,
             cross_sync: false,
             cross_sync_path: "",
             cross_sync_path_manual: false
@@ -12808,6 +12816,7 @@
         },
         prepareCrossSyncPath(task) {
           if (!task || this.taskProviderOf(task) === '115') return;
+          if (task.transit_only) this.$set(task, "cross_sync", true);
           const savepath = String(task.savepath || "");
           const current = task.cross_sync_path;
           if (current === undefined || current === null || current === "") {
@@ -12829,7 +12838,18 @@
         },
         onCrossSyncToggle(task) {
           if (!task) return;
+          if (task.transit_only) {
+            this.$set(task, "cross_sync", true);
+            return;
+          }
           if (task.cross_sync) this.followCrossSyncPath(task);
+        },
+        onTransitOnlyToggle(task) {
+          if (!task) return;
+          if (task.transit_only) {
+            this.$set(task, "cross_sync", true);
+            this.followCrossSyncPath(task);
+          }
         },
         getShareDetail(retryCount = 0, maxRetries = 1) {
           // 切换或重试前清理残留错误提示，避免覆盖新资源展示

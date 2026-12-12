@@ -334,6 +334,32 @@ class CrossFillTests(unittest.TestCase):
             self.assertFalse(delete_empty_transit_folder(kept, "剧名"))
         self.assertEqual(kept.deleted, [])
 
+    def test_empty_nested_transit_folder_is_removed(self):
+        class Account:
+            def __init__(self):
+                self.dirs = {
+                    "task": [{"fid": "sub", "dir": True, "file_name": "字幕"}],
+                    "sub": [],
+                }
+                self.deleted = []
+
+            def get_fids(self, _paths):
+                return [{"fid": "task"}]
+
+            def ls_dir(self, fid):
+                return list(self.dirs.get(fid) or [])
+
+            def delete(self, ids):
+                self.deleted.extend(ids)
+                for fid in ids:
+                    self.dirs.pop(fid, None)
+                for fid, children in list(self.dirs.items()):
+                    self.dirs[fid] = [item for item in children if item.get("fid") not in ids]
+
+        account = Account()
+        self.assertTrue(delete_empty_transit_folder(account, "剧名"))
+        self.assertEqual(account.deleted, ["sub", "task"])
+
     def test_transit_usage_sums_nested_files_and_clear_keeps_root(self):
         class Account:
             def __init__(self):

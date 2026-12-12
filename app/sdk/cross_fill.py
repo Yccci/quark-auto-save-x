@@ -838,6 +838,39 @@ def transit_folder_path(taskname):
     return f"{TRANSIT_ROOT}/{cleaned}"
 
 
+def _remove_empty_transit_children(account, folder_fid, depth=0):
+    """删掉空的子目录，方便任务目录在文件传完后被清掉。"""
+    if depth >= 8 or not folder_fid:
+        return
+    try:
+        listing = account.ls_dir(folder_fid)
+    except Exception:
+        return
+    if not isinstance(listing, list):
+        return
+    for item in listing:
+        if isinstance(item, dict) and item.get("dir") and item.get("fid"):
+            _remove_empty_transit_children(account, item.get("fid"), depth + 1)
+    try:
+        listing = account.ls_dir(folder_fid)
+    except Exception:
+        return
+    if not isinstance(listing, list):
+        return
+    for item in listing:
+        if not isinstance(item, dict) or not item.get("dir") or not item.get("fid"):
+            continue
+        try:
+            children = account.ls_dir(item.get("fid"))
+        except Exception:
+            continue
+        if isinstance(children, list) and not children:
+            try:
+                account.delete([item.get("fid")])
+            except Exception:
+                continue
+
+
 def delete_empty_transit_folder(account, taskname):
     """任务目录里已经没有文件时，删掉任务名这一层。上层「跨盘中转」保留。"""
     if account is None or not hasattr(account, "get_fids") or not hasattr(account, "delete"):
@@ -851,6 +884,7 @@ def delete_empty_transit_folder(account, taskname):
     if not folder_fid or not hasattr(account, "ls_dir"):
         return False
     for _ in range(3):
+        _remove_empty_transit_children(account, folder_fid)
         try:
             listing = account.ls_dir(folder_fid)
         except Exception:

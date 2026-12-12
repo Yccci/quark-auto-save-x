@@ -6389,7 +6389,10 @@ def _queue_quark_cross_sync(account, task):
         print("未配置 115 Cookie，跳过跨盘同步")
         add_notify(f"《{task.get('taskname')}》未配置 115 Cookie，跨盘同步已跳过\n")
         return
-    dest_root = str(task.get("cross_sync_path") or task.get("savepath") or "").strip().strip("/")
+    if task.get("transit_only"):
+        dest_root = str(task.get("cross_sync_path") or task.get("_library_savepath") or "").strip().strip("/")
+    else:
+        dest_root = str(task.get("cross_sync_path") or task.get("savepath") or "").strip().strip("/")
     if not dest_root:
         print("跨盘同步路径为空，跳过")
         add_notify(f"《{task.get('taskname')}》跨盘同步路径为空，已跳过\n")
@@ -6479,7 +6482,7 @@ def _queue_quark_cross_sync(account, task):
             source_name=item.get("file_name") or "",
             context_name=folder,
         )
-        job["keep_source"] = True
+        job["keep_source"] = not bool(task.get("transit_only"))
         job["message"] = "已加入传输队列"
         store.upsert(job)
         queued += 1
@@ -7045,6 +7048,18 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
                 elif not task_mode or task_mode not in Quark.VALID_EXTRACT_MODES:
                     task["auto_extract_archive"] = task_settings.get("auto_extract_archive", "disabled")
             
+                # 仅中转时，夸克文件写到跨盘中转目录，保存路径仍留给 115
+                library_savepath = str(task.get("savepath") or "").strip().lstrip("/")
+                if task.get("transit_only"):
+                    try:
+                        from app.sdk.cross_fill import transit_folder_path
+                    except ImportError:
+                        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+                        from app.sdk.cross_fill import transit_folder_path
+                    task["_library_savepath"] = library_savepath
+                    task["cross_sync"] = True
+                    task["savepath"] = transit_folder_path(task.get("taskname")).lstrip("/")
+                    print(f"仅中转: 夸克文件保存到 /{task['savepath']}")
                 # 执行保存任务
                 is_new_tree = account.do_save_task(task)
             
@@ -8773,6 +8788,8 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
                     print(f"任务完成: 没有新的文件需要转存")
     finally:
         for _task, _saved_update_subdir in _saved_update_subdirs:
+            if "_library_savepath" in _task:
+                _task["savepath"] = _task.pop("_library_savepath")
             if _saved_update_subdir:
                 _task["update_subdir"] = _saved_update_subdir
             else:
