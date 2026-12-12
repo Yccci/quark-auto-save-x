@@ -2860,6 +2860,7 @@
               </button>
             </div>
             <button type="button" class="btn btn-primary btn-sm" v-if="sharePreviewOnly()" @click="startShareReceive()" :disabled="!fileSelect.fileList.length" title="把当前看到的文件夹和文件转存到 115 目录">转存当前内容</button>
+            <button type="button" class="btn btn-primary btn-sm" v-if="fileSelect.selectShare && !sharePreviewOnly()" @click="startQuarkShareReceive()" :disabled="!fileSelect.fileList.length" title="把当前看到的文件夹和文件转存到夸克目录">转存当前内容</button>
             <button type="button" class="btn btn-primary btn-sm" v-if="!sharePreviewOnly()" @click="fileSelect.shareReceive ? confirmShareReceive() : selectCurrentFolder()">
               <span v-if="fileSelect.shareReceive">转存到当前文件夹</span>
               <span v-else-if="fileManager.extract.selectExtractFolderMode">解压到当前文件夹</span>
@@ -3633,6 +3634,7 @@
           moveMode: false, // 是否为移动文件模式
           moveTargetProvider: 'quark',
           shareReceive: '',
+          shareReceiveProvider: '',
           shareReceiveTaskname: '',
           moveFileIds: [], // 要移动的文件ID列表
           shareAuthor: '' // 选择需转存的文件夹模态框左下角展示用
@@ -4964,6 +4966,7 @@
           this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
           this.fileSelect.shareReceiveTaskname = '';
+          this.fileSelect.shareReceiveProvider = '';
           this.fileSelect.crossSyncPath = false;
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
@@ -5087,6 +5090,7 @@
           this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
           this.fileSelect.shareReceiveTaskname = '';
+          this.fileSelect.shareReceiveProvider = '';
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
           // 重置z-index
@@ -12677,7 +12681,8 @@
             };
           }
           const browsing115 = (modalType === 'move' || modalType === 'preview-filemanager') && this.fileManager.provider === '115';
-          if (this.fileSelect.shareReceive || this.fileSelect.crossSyncPath || browsing115 || (this.fileSelect.moveMode && this.fileSelect.moveTargetProvider === '115')) {
+          const receiveOn115 = this.fileSelect.shareReceive && this.fileSelect.shareReceiveProvider !== 'quark';
+          if (receiveOn115 || this.fileSelect.crossSyncPath || browsing115 || (this.fileSelect.moveMode && this.fileSelect.moveTargetProvider === '115')) {
             params.provider = '115';
           }
           axios.get('/get_savepath_detail', {
@@ -13286,6 +13291,51 @@
           const previewIndex = this.fileSelect.index;
           const previewTask = previewIndex === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[previewIndex];
           this.fileSelect.shareReceiveTaskname = previewTask && previewTask.taskname ? previewTask.taskname : '';
+          this.fileSelect.shareReceiveProvider = '115';
+          this.fileSelect.shareReceive = shareurl;
+          this.fileSelect.crossSyncPath = false;
+          this.fileSelect.selectShare = false;
+          this.fileSelect.moveMode = false;
+          this.fileSelect.selectDir = true;
+          this.fileSelect.previewRegex = false;
+          this.fileSelect.error = undefined;
+          this.fileSelect.fileList = [];
+          this.fileSelect.paths = [];
+          this.fileSelect.index = null;
+          this.fileSelect.sortBy = 'updated_at';
+          this.fileSelect.sortOrder = 'desc';
+          const fileSelectModal = document.getElementById('fileSelectModal');
+          fileSelectModal.setAttribute('data-modal-type', 'share-receive');
+          const createTaskModal = document.getElementById('createTaskModal');
+          if (createTaskModal && createTaskModal.classList.contains('show')) {
+            fileSelectModal.style.zIndex = '1060';
+            setTimeout(() => {
+              const backdrop = document.querySelector('.modal-backdrop:last-child');
+              if (backdrop) backdrop.style.zIndex = '1055';
+            }, 50);
+          } else {
+            fileSelectModal.style.zIndex = '';
+          }
+          $('#fileSelectModal').modal('show');
+          this.getSavepathDetail(0);
+        },
+        startQuarkShareReceive() {
+          const shareurl = this.fileSelect.shareurl;
+          if (!shareurl || this.is115ShareUrl(shareurl)) return;
+          if (!this.fileSelect.fileList || !this.fileSelect.fileList.length) {
+            this.showToast('当前没有可转存的文件夹或文件');
+            return;
+          }
+          const cookies = this.formData.cookie;
+          const hasCookie = Array.isArray(cookies) ? cookies.some(item => String(item || '').trim()) : String(cookies || '').trim();
+          if (!hasCookie) {
+            this.showToast('请先在系统配置里填写夸克 Cookie');
+            return;
+          }
+          const previewIndex = this.fileSelect.index;
+          const previewTask = previewIndex === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[previewIndex];
+          this.fileSelect.shareReceiveTaskname = previewTask && previewTask.taskname ? previewTask.taskname : '';
+          this.fileSelect.shareReceiveProvider = 'quark';
           this.fileSelect.shareReceive = shareurl;
           this.fileSelect.crossSyncPath = false;
           this.fileSelect.selectShare = false;
@@ -13318,6 +13368,7 @@
           if (!shareurl) return;
           const targetPath = (this.fileSelect.paths || []).map(item => item.name).join('/');
           const taskname = this.fileSelect.shareReceiveTaskname || '';
+          const receiveUrl = this.fileSelect.shareReceiveProvider === 'quark' ? '/api/quark/receive_share' : '/api/115/receive_share';
           const logModal = document.getElementById('logModal');
           logModal.style.zIndex = '1080';
           $('#logModal').one('hidden.bs.modal', () => {
@@ -13331,6 +13382,7 @@
           $('#fileSelectModal').modal('hide');
           this.fileSelect.shareReceive = '';
           this.fileSelect.shareReceiveTaskname = '';
+          this.fileSelect.shareReceiveProvider = '';
           this.modalLoading = true;
           this.run_log = '';
           const appendLog = (line) => {
@@ -13341,7 +13393,7 @@
             });
           };
           try {
-            const response = await fetch('/api/115/receive_share', {
+            const response = await fetch(receiveUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -13438,6 +13490,7 @@
             this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
           this.fileSelect.shareReceiveTaskname = '';
+          this.fileSelect.shareReceiveProvider = '';
             this.clearFileManagerSelection();
             this.activeTab = 'transfers';
             this.loadCrossFillJobs();
@@ -13515,6 +13568,7 @@
               this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
           this.fileSelect.shareReceiveTaskname = '';
+          this.fileSelect.shareReceiveProvider = '';
               this.fileSelect.index = null; // 重置index避免后续访问undefined
 
               // 清空选中的项目
@@ -17318,6 +17372,7 @@
           this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
           this.fileSelect.shareReceiveTaskname = '';
+          this.fileSelect.shareReceiveProvider = '';
 
           // 重置排序状态为默认值
           this.fileSelect.sortBy = "updated_at";
@@ -19189,6 +19244,7 @@
           this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
           this.fileSelect.shareReceiveTaskname = '';
+          this.fileSelect.shareReceiveProvider = '';
           this.fileSelect.crossSyncPath = false;
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
@@ -19295,6 +19351,7 @@
           this.fileSelect.moveFileIds = [];
           this.fileSelect.shareReceive = '';
           this.fileSelect.shareReceiveTaskname = '';
+          this.fileSelect.shareReceiveProvider = '';
           // 重置选择解压目标文件夹模式
           this.fileManager.extract.selectExtractFolderMode = false;
           // 重置z-index

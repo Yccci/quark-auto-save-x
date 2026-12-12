@@ -2745,7 +2745,7 @@ def _record_cross_fill_save(job):
         logging.warning(f"跨盘补源写入转存记录失败: {exc}")
 
 
-def _trigger_share_receive_plugins(taskname, target_path):
+def _trigger_share_receive_plugins(taskname, target_path, provider="115", account=None):
     """预览里手动转存成功后，按所属任务的插件配置触发一次。"""
     from sdk.cross_fill import find_named_task, run_plugins_on_task, task_for_share_receive
     cfg = Config.read_json(CONFIG_PATH)
@@ -2760,18 +2760,19 @@ def _trigger_share_receive_plugins(taskname, target_path):
     if not active:
         logging.info("预览转存完成，没有启用的插件")
         return False
+    disk = "115" if provider == "115" else "quark"
     tasks = cfg.get("tasklist") if isinstance(cfg.get("tasklist"), list) else []
-    task = task_for_share_receive(taskname, target_path, tasks)
-    label = task.get("taskname") or target_path or "115"
+    task = task_for_share_receive(taskname, target_path, tasks, disk)
+    label = task.get("taskname") or target_path or disk
     logging.info(f"预览转存完成，触发插件: {label}")
-    updated = run_plugins_on_task(task, plugins, None, defaults)
+    updated = run_plugins_on_task(task, plugins, account, defaults)
     addition = updated.get("addition") if isinstance(updated, dict) else None
-    live = find_named_task(taskname, tasks, "115")
+    live = find_named_task(taskname, tasks, disk)
     if live is not None and isinstance(addition, dict) and live.get("addition") != addition:
         live["addition"] = addition
         Config.write_json(CONFIG_PATH, cfg)
         memory_tasks = config_data.get("tasklist") if isinstance(config_data, dict) else None
-        memory = find_named_task(taskname, memory_tasks, "115")
+        memory = find_named_task(taskname, memory_tasks, disk)
         if memory is not None:
             memory["addition"] = addition
     return True
@@ -2900,6 +2901,129 @@ def receive_115_share_folders():
                         yield emit("没有启用的插件")
             else:
                 yield emit("没有新增文件，未调用插件")
+        except Exception as exc:
+            yield emit(f"转存失败: {exc or '转存失败'}")
+        yield "data: [DONE]\n\n"
+
+    return Response(
+        stream_with_context(generate_output()),
+        content_type="text/event-stream;charset=utf-8",
+    )
+
+
+@app.route("/api/quark/receive_share", methods=["POST"])
+def receive_quark_share_folders():
+    """把当前预览到的夸克分享文件夹和文件转存到选定目录。"""
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"})
+    payload = request.json if isinstance(request.json, dict) else {}
+    shareurl = str(payload.get("shareurl") or "").strip()
+    target_path = str(payload.get("target_path") or "").strip().strip("/")
+    taskname = str(payload.get("taskname") or "").strip()
+    if not shareurl:
+        return jsonify({"success": False, "message": "没有分享链接"})
+    cookies = Config.get_cookies(config_data.get("cookie")) or []
+    if cookies is False or not cookies or not str(cookies[0] or "").strip():
+        return jsonify({"success": False, "message": "请先在系统配置里填写夸克 Cookie"})
+    account = Quark(cookies[0], 0)
+
+    def emit(text):
+        line = str(text or "").replace("\r", " ").replace("\n", " ").strip()
+        if not line:
+            return ""
+        logging.info(line)
+        return f"data: {line}\n\n"
+
+    def generate_output():
+        try:
+            yield emit("开始转存")
+            yield emit(f"目标目录: /{target_path}" if target_path else "目标目录: 根目录")
+            yield emit("正在读取分享内容")
+            pwd_id, passcode, pdir_fid, _ = account.extract_url(shareurl)
+            is_sharing, stoken, _ = account.get_stoken(pwd_id, passcode)
+            if not is_sharing:
+                yield emit(f"转存失败: {stoken or '分享无法访问'}")
+                yield "data: [DONE]\n\n"
+                return
+            detail = account.get_detail(pwd_id, stoken, pdir_fid, _fetch_share=1)
+            if not isinstance(detail, dict) or detail.get("error"):
+                yield emit(f"转存失败: {(detail or {}).get('error') or '读取分享失败'}")
+                yield "data: [DONE]\n\n"
+                return
+            chosen = []
+            for item in detail.get("list") or []:
+                if not isinstance(item, dict):
+                    continue
+                fid = str(item.get("fid") or "").strip()
+                token = str(item.get("share_fid_token") or "").strip()
+                name = str(item.get("file_name") or "").strip()
+                if not fid or not token or not name:
+                    continue
+                chosen.append(item)
+                kind = "文件夹" if item.get("dir") else "文件"
+                yield emit(f"{kind}: {name}")
+            if not chosen:
+                yield emit("当前没有可转存的文件夹或文件")
+                yield "data: [DONE]\n\n"
+                return
+            yield emit(f"准备转存 {len(chosen)} 项")
+            if target_path:
+                savepath = "/" + target_path
+                found = account.get_fids([savepath]) or []
+                if found and found[0].get("fid"):
+                    to_pdir_fid = found[0]["fid"]
+                else:
+                    created = account.mkdir(savepath)
+                    if created.get("code") != 0:
+                        yield emit(created.get("message") or "创建目录失败")
+                        yield "data: [DONE]\n\n"
+                        return
+                    to_pdir_fid = (created.get("data") or {}).get("fid")
+            else:
+                to_pdir_fid = "0"
+            if not to_pdir_fid:
+                yield emit("转存失败: 没有目标目录")
+                yield "data: [DONE]\n\n"
+                return
+            yield emit("正在转入夸克")
+            saved = account.save_file(
+                [item["fid"] for item in chosen],
+                [item["share_fid_token"] for item in chosen],
+                to_pdir_fid,
+                pwd_id,
+                stoken,
+            )
+            if saved.get("code") != 0:
+                yield emit(saved.get("message") or "转存失败")
+                yield "data: [DONE]\n\n"
+                return
+            task_id = (saved.get("data") or {}).get("task_id")
+            if task_id:
+                query_return, notes = _capture_prints(lambda: account.query_task(task_id))
+                for note in notes:
+                    logged = emit(note)
+                    if logged:
+                        yield logged
+                if not isinstance(query_return, dict) or query_return.get("code") != 0:
+                    yield emit((query_return or {}).get("message") or "转存失败")
+                    yield "data: [DONE]\n\n"
+                    return
+            yield emit(f"转存完成，新增 {len(chosen)} 项")
+            yield emit("🧩 调用插件")
+            try:
+                triggered, notes = _capture_prints(
+                    lambda: _trigger_share_receive_plugins(taskname, target_path, "quark", account)
+                )
+            except Exception as exc:
+                logging.warning(f"预览转存后触发插件失败: {exc}")
+                yield emit(f"调用插件失败: {exc}")
+            else:
+                for note in notes:
+                    logged = emit(note)
+                    if logged:
+                        yield logged
+                if not triggered:
+                    yield emit("没有启用的插件")
         except Exception as exc:
             yield emit(f"转存失败: {exc or '转存失败'}")
         yield "data: [DONE]\n\n"
