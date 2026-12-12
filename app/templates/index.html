@@ -12215,15 +12215,7 @@
                 return;
               }
 
-              // 115 分享还不能用夸克接口校验，直接保留搜索结果
-              if (this.shareMatchesProvider(link.shareurl, '115')) {
-                this.smart_param.validateProgress.current++;
-                this.smart_param.validateProgress.valid++;
-                resolve({ ...link });
-                return;
-              }
-              
-              // 使用现有的get_share_detail接口验证链接
+              // 使用现有的get_share_detail接口验证链接，115 也走这里以拿到体积
               axios.get('/get_share_detail', { 
                 params: { shareurl: link.shareurl }
               })

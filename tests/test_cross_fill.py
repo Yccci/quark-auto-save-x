@@ -694,6 +694,48 @@ class CrossFillTests(unittest.TestCase):
         self.assertTrue(packed["params"]["k_ec"])
         self.assertTrue(packed["data"])
 
+    def test_115_share_size_includes_folder(self):
+        from app.sdk.pan115_share import fetch_115_share_detail
+
+        def http_get(_url, _headers, _timeout):
+            return {
+                "state": True,
+                "data": {
+                    "count": 1,
+                    "shareinfo": {"user_name": "甲", "file_size": "900"},
+                    "list": [{"cid": "folder", "n": "剧集", "s": 900, "fc": 2}],
+                },
+            }
+
+        detail = fetch_115_share_detail(
+            "https://115.com/s/sizetest1",
+            "cookie",
+            rate_limit_seconds=0,
+            cache_ttl_seconds=0,
+            http_get=http_get,
+        )
+        self.assertEqual(detail["share_total_size"], 900)
+        self.assertTrue(detail["share_has_files"])
+
+        def http_get_folder(_url, _headers, _timeout):
+            return {
+                "state": True,
+                "data": {
+                    "count": 1,
+                    "shareinfo": {"user_name": "乙"},
+                    "list": [{"cid": "folder", "n": "剧集", "s": 1200, "fc": 3}],
+                },
+            }
+
+        listed = fetch_115_share_detail(
+            "https://115.com/s/sizetest2",
+            "cookie",
+            rate_limit_seconds=0,
+            cache_ttl_seconds=0,
+            http_get=http_get_folder,
+        )
+        self.assertEqual(listed["share_total_size"], 1200)
+
 
 if __name__ == "__main__":
     unittest.main()

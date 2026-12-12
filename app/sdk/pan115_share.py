@@ -185,6 +185,7 @@ def fetch_115_share_detail(
     total = 0
     author_name = ""
     share_title = ""
+    shareinfo_size = 0
     for _page in range(_MAX_PAGES):
         query = urllib.parse.urlencode({
             "share_code": share_code,
@@ -215,6 +216,8 @@ def fetch_115_share_detail(
             ).strip()
         if not share_title:
             share_title = str(shareinfo.get("share_title") or "").strip()
+        if not shareinfo_size:
+            shareinfo_size = _shareinfo_size(shareinfo)
         try:
             total = int(data.get("count") or total or 0)
         except (TypeError, ValueError):
@@ -251,7 +254,8 @@ def fetch_115_share_detail(
         offset += len(batch)
 
     file_count = sum(1 for item in entries if not item.get("dir"))
-    total_size = sum(int(item.get("size") or 0) for item in entries if not item.get("dir"))
+    listed_size = sum(int(item.get("size") or 0) for item in entries)
+    total_size = shareinfo_size or listed_size
     detail = {
         "list": entries,
         "paths": parsed.get("paths") or [],
@@ -259,11 +263,24 @@ def fetch_115_share_detail(
         "author_name": author_name,
         "share_title": share_title,
         "share_file_only_num": file_count,
-        "share_has_files": file_count > 0,
+        "share_has_files": bool(entries),
         "share_total_size": total_size,
     }
     _cache_put(cache_key, copy.deepcopy(detail), cache_ttl_seconds)
     return detail
+
+
+def _shareinfo_size(shareinfo: dict) -> int:
+    if not isinstance(shareinfo, dict):
+        return 0
+    for key in ("file_size", "share_size", "total_size", "size"):
+        try:
+            number = int(shareinfo.get(key) or 0)
+        except (TypeError, ValueError):
+            continue
+        if number > 0:
+            return number
+    return 0
 
 
 def _headers(cookie: str) -> dict:
