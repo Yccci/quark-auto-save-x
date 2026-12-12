@@ -2859,8 +2859,8 @@
                 下一个
               </button>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" v-if="sharePreviewOnly()" @click="startShareReceive()" :disabled="!fileSelect.fileList.length" title="把当前看到的文件夹和文件转存到 115 目录">转存当前内容</button>
-            <button type="button" class="btn btn-primary btn-sm" v-if="fileSelect.selectShare && !sharePreviewOnly()" @click="startQuarkShareReceive()" :disabled="!fileSelect.fileList.length" title="把当前看到的文件夹和文件转存到夸克目录">转存当前内容</button>
+            <button type="button" class="btn btn-primary btn-sm" v-if="sharePreviewOnly()" @click="startShareReceive()" :disabled="!fileSelect.fileList.length" title="把当前看到的文件夹和文件转存到 115 目录">一键转存</button>
+            <button type="button" class="btn btn-primary btn-sm" v-if="fileSelect.selectShare && !sharePreviewOnly()" @click="startQuarkShareReceive()" :disabled="!fileSelect.fileList.length" title="把当前看到的文件夹和文件转存到夸克目录">一键转存</button>
             <button type="button" class="btn btn-primary btn-sm" v-if="!sharePreviewOnly()" @click="fileSelect.shareReceive ? confirmShareReceive() : selectCurrentFolder()">
               <span v-if="fileSelect.shareReceive">转存到当前文件夹</span>
               <span v-else-if="fileManager.extract.selectExtractFolderMode">解压到当前文件夹</span>
