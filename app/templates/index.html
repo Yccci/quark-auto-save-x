@@ -2619,7 +2619,7 @@
       <div class="modal-dialog modal-lg">
         <div class="modal-content">
           <div class="modal-header">
-            <h5 class="modal-title">绑定 TMDB</h5>
+            <h5 class="modal-title">{{ tmdbBindCurrent() ? '已绑定 TMDB' : '绑定 TMDB' }}</h5>
             <button type="button" class="close" data-dismiss="modal" aria-label="Close"><i class="bi bi-x-lg"></i></button>
           </div>
           <div class="modal-body">
@@ -2640,6 +2640,13 @@
                 <button type="button" class="btn btn-primary btn-block" @click="searchTmdbBind" :disabled="tmdbBind.loading">{{ tmdbBind.loading ? '搜索中' : '搜索' }}</button>
               </div>
             </div>
+            <div v-if="tmdbBindCurrent()" class="tmdb-bind-current">
+              <div>
+                <div><strong>{{ tmdbBindCurrent().title || '已绑定' }}</strong> <span class="text-muted"><template v-if="tmdbBindCurrent().media_type">{{ tmdbBindCurrent().media_type === 'movie' ? '电影' : '剧集' }}</template><template v-if="tmdbBindCurrent().year"> · {{ tmdbBindCurrent().year }}</template></span></div>
+                <div class="text-muted" style="font-size: 0.85rem;">当前已绑定，可搜索后改绑，或解除绑定</div>
+              </div>
+              <button type="button" class="btn btn-outline-danger btn-sm" @click="unbindTmdb">解除绑定</button>
+            </div>
             <div class="text-muted mb-2" style="font-size: 0.85rem;">{{ tmdbBind.hint || (tmdbBind.target === 'filemanager' ? '选择条目后，文件整理会按这个绑定生成文件名。电影为「片名 (年份)」，剧集为「片名 (年份) - S01E02」。' : '选择条目后，保存路径会写成当前预设路径加上「片名 (年份)」，命名规则改为 TMDB 自动命名。') }}</div>
             <div v-if="!tmdbBind.results.length" class="text-muted">暂无结果</div>
             <div v-for="(item, itemIndex) in tmdbBind.results" :key="(item.id || itemIndex) + '-' + item.media_type" class="tmdb-bind-result">
@@ -2650,7 +2657,8 @@
                 <div class="text-muted" style="font-size: 0.85rem;">{{ item.original_title }}</div>
                 <div style="font-size: 0.85rem; max-height: 3.2em; overflow: hidden;">{{ item.overview }}</div>
               </div>
-              <button type="button" class="btn btn-success btn-sm" @click="selectTmdbBind(item)">绑定</button>
+              <button v-if="isTmdbBoundItem(item)" type="button" class="btn btn-outline-danger btn-sm" @click="unbindTmdb">解除绑定</button>
+              <button v-else type="button" class="btn btn-success btn-sm" @click="selectTmdbBind(item)">绑定</button>
             </div>
           </div>
         </div>
@@ -13853,6 +13861,32 @@
             return this.formData.tasklist[this.tmdbBind.index];
           }
           return null;
+        },
+        tmdbBindCurrent() {
+          const task = this.tmdbBindTarget();
+          if (!task || !task.tmdb_id) return null;
+          return {
+            id: task.tmdb_id,
+            title: task.tmdb_title || '',
+            year: task.tmdb_year || '',
+            media_type: task.tmdb_media_type || ''
+          };
+        },
+        isTmdbBoundItem(item) {
+          const current = this.tmdbBindCurrent();
+          if (!current || !item) return false;
+          if (String(item.id || '') !== String(current.id || '')) return false;
+          if (item.media_type && current.media_type && item.media_type !== current.media_type) return false;
+          return true;
+        },
+        unbindTmdb() {
+          const task = this.tmdbBindTarget();
+          if (!task || !task.tmdb_id) return;
+          ['tmdb_id', 'tmdb_media_type', 'tmdb_title', 'tmdb_original_title', 'tmdb_year', 'tmdb_aliases', 'tmdb_episode_counts'].forEach((key) => {
+            this.$delete(task, key);
+          });
+          if (typeof this.showToast === 'function') this.showToast('已解除 TMDB 绑定');
+          $('#tmdbBindModal').modal('hide');
         },
         openFileManagerTmdbBind() {
           const paths = this.fileManager.paths || [];

@@ -963,6 +963,17 @@ select.form-control.task-quality-select {
   white-space: nowrap;
 }
 
+.tmdb-bind-current {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border-color, rgba(0,0,0,.08));
+  border-radius: 8px;
+}
+
 .tmdb-bind-result {
   display: flex;
   gap: 12px;
