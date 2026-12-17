@@ -5214,6 +5214,26 @@ def _list_115_folder_for_manager(folder_id):
     return list_115_own_folder(cookie, target, _pan115_rate())
 
 
+def _file_manager_current_folder_name(provider, folder_id, listed=None, account=None):
+    """文件整理当前目录名。根目录返回空，不参与 TMDB 重命名。"""
+    if str(folder_id or "") in ("", "0", "root"):
+        return ""
+    paths = []
+    if provider == "115":
+        paths = (listed or {}).get("paths") or []
+    elif account is not None and hasattr(account, "get_paths"):
+        try:
+            paths = account.get_paths(folder_id) or []
+        except Exception:
+            paths = []
+    if not paths:
+        return ""
+    last = paths[-1]
+    if isinstance(last, dict):
+        return str(last.get("name") or last.get("file_name") or "").strip()
+    return str(last).strip()
+
+
 @app.route("/get_savepath_detail")
 def get_savepath_detail():
     if not is_login():
@@ -6805,6 +6825,8 @@ def preview_rename():
 
     try:
         provider = _drive_provider(request.args.get("provider"))
+        listed = None
+        account = None
         if provider == "115":
             if folder_id == "root":
                 folder_id = "0"
@@ -6860,6 +6882,22 @@ def preview_rename():
                 "tmdb_year": request.args.get("tmdb_year", ""),
                 "tmdb_episode_counts": episode_counts,
             }, config_data)
+            current_folder_name = ""
+            if meta and selected_file_ids is None:
+                current_folder_name = _file_manager_current_folder_name(
+                    provider, folder_id, listed, account
+                )
+                if current_folder_name:
+                    new_name, issue = build_tmdb_filename(
+                        current_folder_name, meta, is_dir=True, include_folders=True
+                    )
+                    if new_name and not issue and new_name != current_folder_name:
+                        preview_results.append({
+                            "original_name": current_folder_name,
+                            "new_name": new_name,
+                            "file_id": folder_id,
+                            "is_current_folder": True,
+                        })
             for file in filtered_files:
                 if not meta:
                     preview_results.append({
@@ -6878,7 +6916,8 @@ def preview_rename():
                         "file_id": file["fid"]
                     })
                     continue
-                new_name = apply_subtitle_naming_rule(new_name, config_data.get("task_settings") or {})
+                if not file.get("dir"):
+                    new_name = apply_subtitle_naming_rule(new_name, config_data.get("task_settings") or {})
                 if new_name == file["file_name"]:
                     new_name = ""
                 preview_results.append({

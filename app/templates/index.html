@@ -1826,8 +1826,8 @@
                   <input v-else-if="!fileManager.use_episode_naming && !fileManager.use_tmdb_naming" type="text" class="form-control file-manager-input" v-model="fileManager.replace" placeholder="替换表达式" title="替换表达式">
                   <input type="text" class="form-control file-manager-input" v-model="fileManager.filterwords" placeholder="可选，输入过滤词汇，用逗号分隔，如：纯享，txt，超前企划" title="名称包含过滤词汇的项目不会被重命名，多个词用逗号分隔，支持通过文件名和扩展名过滤文件和文件夹，支持使用保留词|过滤词的格式实现高级过滤，查阅Wiki了解详情">
                   <div class="input-group-append">
-                    <div class="input-group-text" title="勾选后，重命名和过滤规则也将应用于文件夹">
-                      <input type="checkbox" v-model="fileManager.include_folders">&nbsp;含文件夹
+                    <div class="input-group-text" :title="fileManager.use_tmdb_naming ? 'TMDB 自动命名会同时改文件夹名：普通文件夹改为「片名 (年份)」，季文件夹改为「Season 01」，当前目录也会改' : '勾选后，重命名和过滤规则也将应用于文件夹'">
+                      <input type="checkbox" v-model="fileManager.include_folders" :disabled="fileManager.use_tmdb_naming">&nbsp;含文件夹
                     </div>
                   </div>
                   <button v-if="fileManager.use_tmdb_naming" type="button" class="btn btn-outline-primary batch-rename-btn file-manager-tmdb-bind" :class="{'file-manager-tmdb-bound': fileManager.tmdb_id}" @click="openFileManagerTmdbBind" :title="fileManager.tmdb_id ? ('已绑定 ' + (fileManager.tmdb_title || '')) : '绑定 TMDB'">
@@ -1864,8 +1864,8 @@
                       <span class="input-group-text">过滤规则</span>
                     </div>
                     <input type="text" class="form-control" v-model="fileManager.filterwords" placeholder="可选，输入过滤词汇，用逗号分隔，如：纯享，txt，超前企划" title="名称包含过滤词汇的项目不会被重命名，多个词用逗号分隔，支持通过文件名和扩展名过滤文件和文件夹，支持使用保留词|过滤词的格式实现高级过滤，查阅Wiki了解详情">
-                    <span class="input-group-text file-folder-rounded">
-                      <input type="checkbox" v-model="fileManager.include_folders">&nbsp;含文件夹
+                    <span class="input-group-text file-folder-rounded" :title="fileManager.use_tmdb_naming ? 'TMDB 自动命名会同时改文件夹名：普通文件夹改为「片名 (年份)」，季文件夹改为「Season 01」，当前目录也会改' : '勾选后，重命名和过滤规则也将应用于文件夹'">
+                      <input type="checkbox" v-model="fileManager.include_folders" :disabled="fileManager.use_tmdb_naming">&nbsp;含文件夹
                     </span>
                     <button v-if="fileManager.use_tmdb_naming" type="button" class="btn btn-outline-primary batch-rename-btn file-manager-tmdb-bind" :class="{'file-manager-tmdb-bound': fileManager.tmdb_id}" @click="openFileManagerTmdbBind" :title="fileManager.tmdb_id ? ('已绑定 ' + (fileManager.tmdb_title || '')) : '绑定 TMDB'">
                       <img src="./static/images/TMDB.svg" class="tmdb-icon" alt="TMDB">
@@ -2764,7 +2764,7 @@
                       <span class="badge badge-info" v-if="fileManager.tmdb_id">{{ fileManager.tmdb_title }}<span v-if="fileManager.tmdb_year"> ({{ fileManager.tmdb_year }})</span></span>
                       <span class="text-muted" v-else>未绑定，按输入的片名或当前文件夹名匹配</span>
                     </div>
-                    <div style="padding-left: 12px;" class="text-muted">普通文件夹改为「片名 (年份)」，季文件夹改为「Season 01」。</div>
+                    <div style="padding-left: 12px;" class="text-muted">当前目录和普通文件夹改为「片名 (年份)」，季文件夹改为「Season 01」。</div>
                   </div>
                   <div v-else-if="fileManager.use_sequence_naming">
                     <div style="margin-bottom: 1px; padding-left: 12px; display: flex; align-items: center;">
@@ -14118,6 +14118,9 @@
             task.use_episode_naming = false;
             task.sequence_naming = '';
             task.episode_naming = '';
+            if (task === this.fileManager) {
+              task.include_folders = true;
+            }
             if (task !== this.fileManager) {
               task.pattern = '';
               task.replace = '';
@@ -17206,7 +17209,7 @@
               tmdb_title: this.fileManager.use_tmdb_naming ? (this.fileManager.tmdb_title || '') : '',
               tmdb_year: this.fileManager.use_tmdb_naming ? (this.fileManager.tmdb_year || '') : '',
               tmdb_episode_counts: this.fileManager.use_tmdb_naming ? JSON.stringify(this.fileManager.tmdb_episode_counts || {}) : '',
-              include_folders: this.fileManager.include_folders,
+              include_folders: this.fileManager.use_tmdb_naming || this.fileManager.include_folders,
               filterwords: this.fileManager.filterwords,
               // 添加页面大小参数，获取所有文件
               page_size: 99999,
@@ -17232,7 +17235,7 @@
                   page_size: 99999,
                   page: 1,
                   // 同时添加文件夹包含参数
-                  include_folders: this.fileManager.include_folders,
+                  include_folders: this.fileManager.use_tmdb_naming || this.fileManager.include_folders,
                   // 添加账号索引参数，使用文件整理页面选中的账号
                   account_index: this.fileManager.selectedAccountIndex,
                   provider: this.fileManager.provider === '115' ? '115' : 'quark',
@@ -17250,6 +17253,18 @@
                   if (renameScopeFileIds) {
                     const scopeIdSet = new Set(renameScopeFileIds);
                     fileList = fileList.filter(file => scopeIdSet.has(file.fid));
+                  }
+
+                  const currentPreview = previewData.find(item => item.is_current_folder);
+                  if (currentPreview && currentPreview.file_id && !fileList.some(file => String(file.fid) === String(currentPreview.file_id))) {
+                    fileList.unshift({
+                      fid: currentPreview.file_id,
+                      file_name: currentPreview.original_name,
+                      dir: true,
+                      file_name_re: currentPreview.new_name,
+                      include_items: fileList.length,
+                      is_current_folder: true
+                    });
                   }
                   
                   // 将重命名结果添加到文件列表

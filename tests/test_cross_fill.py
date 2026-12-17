@@ -861,6 +861,27 @@ class CrossFillTests(unittest.TestCase):
         })
         self.assertEqual(ids, ["folder-1", "file-1"])
 
+    def test_tmdb_renames_folders_to_title_or_season(self):
+        from app.sdk.tmdb_naming import build_tmdb_filename
+
+        movie = {"title": "超级倒霉日", "year": "2026", "media_type": "movie"}
+        tv = {"title": "庆余年", "year": "2019", "media_type": "tv", "episode_counts": {"1": 46, "2": 50}}
+        movie_folder, movie_issue = build_tmdb_filename(
+            "超级倒霉日.2026.2160p", movie, is_dir=True, include_folders=True
+        )
+        self.assertEqual(movie_issue, "")
+        self.assertEqual(movie_folder, "超级倒霉日 (2026)")
+        season_folder, season_issue = build_tmdb_filename(
+            "第一季", tv, is_dir=True, include_folders=True
+        )
+        self.assertEqual(season_issue, "")
+        self.assertEqual(season_folder, "Season 01")
+        show_folder, show_issue = build_tmdb_filename(
+            "庆余年.2019.1080p", tv, is_dir=True, include_folders=True
+        )
+        self.assertEqual(show_issue, "")
+        self.assertEqual(show_folder, "庆余年 (2019)")
+
 
 if __name__ == "__main__":
     unittest.main()
