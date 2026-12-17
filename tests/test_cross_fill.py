@@ -705,6 +705,33 @@ class CrossFillTests(unittest.TestCase):
         )
         self.assertEqual(again, [])
 
+    def test_hdr_opt_in_skips_hdr_filenames_until_checked(self):
+        from app.sdk.pan115_share import choose_files_to_receive, is_hdr_name
+
+        self.assertTrue(is_hdr_name("Show.S01E01.2160p.HDR10.mkv"))
+        self.assertTrue(is_hdr_name("Movie.2026.DoVi.mkv"))
+        self.assertTrue(is_hdr_name("Movie.Dolby.Vision.mkv"))
+        self.assertTrue(is_hdr_name("01.mkv", "杜比视界"))
+        self.assertFalse(is_hdr_name("Show.S01E01.2160p.mkv"))
+        self.assertFalse(is_hdr_name("Movie.2026.Atmos.mkv"))
+        files = [
+            {"file_name": "Show.S01E01.1080p.mkv", "size": 100},
+            {"file_name": "Show.S01E01.2160p.HDR10.mkv", "size": 400},
+            {"file_name": "Show.S01E02.2160p.DoVi.mkv", "size": 400},
+            {"file_name": "Show.S01E02.1080p.mkv", "size": 80},
+            {"file_name": "03.mkv", "size": 50, "context_name": "HDR 4K"},
+        ]
+        skipped = choose_files_to_receive(files, [], quality_priority="ultra", include_hdr=False)
+        self.assertEqual(
+            [item["file_name"] for item in skipped],
+            ["Show.S01E01.1080p.mkv", "Show.S01E02.1080p.mkv"],
+        )
+        kept = choose_files_to_receive(files, [], quality_priority="ultra", include_hdr=True)
+        self.assertEqual(
+            [item["file_name"] for item in kept],
+            ["Show.S01E01.2160p.HDR10.mkv", "Show.S01E02.2160p.DoVi.mkv", "03.mkv"],
+        )
+
     def test_multi_season_show_gets_a_season_folder(self):
         from app.sdk.tmdb_naming import (
             season_folder_name,

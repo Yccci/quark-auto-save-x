@@ -942,11 +942,20 @@ _SUBTITLE_LANGS = (
     ("tc", "cht"),
 )
 _EXTRA_MEDIA_RE = re.compile(r"(?i)(?:\[(?:nced|ncop)\d*\]|\b(?:nced|ncop|menu|sample|trailer)\d*\b)")
+_HDR_RE = re.compile(
+    r"(?i)(?:\bhdr(?:10(?:\+|plus)?)?\b|\bhlg\b|\bdovi\b|\bdolby[\s._-]*vision\b|\bdv\b|杜比视界)"
+)
 
 
 def quality_tags(name: str) -> set:
     text = str(name or "")
     return {key for key, pattern in _QUALITY_PATTERNS if pattern.search(text)}
+
+
+def is_hdr_name(*parts) -> bool:
+    """分享文件名或所在目录名里有 HDR / 杜比视界。"""
+    text = " ".join(str(part or "") for part in parts)
+    return bool(text and _HDR_RE.search(text))
 
 
 def normalize_quality_priority(value, legacy=None) -> str:
@@ -1373,8 +1382,9 @@ def choose_files_to_receive(
     media_type: str = "",
     quality_priority: str = "",
     prefer_quality: bool = True,
+    include_hdr: bool = False,
 ) -> List[dict]:
-    """同一集只留一份。按清晰度优先级排序，相同分辨率留更大的文件。"""
+    """同一集只留一份。按清晰度优先级排序，相同分辨率留更大的文件。未勾选 HDR 时丢掉 HDR 视频。"""
     priority = normalize_quality_priority(quality_priority, qualities) if prefer_quality else ""
     existing = {file_identity(name, "", media_type) for name in (existing_names or []) if file_identity(name, "", media_type)}
     best = {}
@@ -1384,6 +1394,8 @@ def choose_files_to_receive(
         name = str(item.get("file_name") or "")
         context = str(item.get("context_name") or "")
         if str(media_type or "") == "movie" and (not is_video_file(name) or _EXTRA_MEDIA_RE.search(name)):
+            continue
+        if not include_hdr and is_video_file(name) and is_hdr_name(name, context):
             continue
         if not name or not file_allowed_by_tmdb(name, episode_counts, media_type, context):
             continue

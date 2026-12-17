@@ -1537,12 +1537,27 @@
                       </div>
                     </div>
                   </div>
-                  <div v-if="taskProviderOf(task) === '115'" class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件">
+                  <div v-if="taskProviderOf(task) === '115'" class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件。HDR 默认不转存，勾选后才按分享文件名留下 HDR / 杜比视界">
                     <label class="col-sm-2 col-form-label">清晰度</label>
                     <div class="col-sm-10">
-                      <select class="form-control task-quality-select" :value="qualityPriorityOf(task)" @change="setQualityPriority(task, $event.target.value)">
-                        <option v-for="item in qualityPriorityOptions" :key="'task-priority-' + index + '-' + item.id" :value="item.id">{{ item.label }}</option>
-                      </select>
+                      <div class="task-quality-row">
+                        <select class="form-control task-quality-select" :value="qualityPriorityOf(task)" @change="setQualityPriority(task, $event.target.value)">
+                          <option v-for="item in qualityPriorityOptions" :key="'task-priority-' + index + '-' + item.id" :value="item.id">{{ item.label }}</option>
+                        </select>
+                        <div class="form-check task-hdr-check" title="默认不勾。勾选后才转存文件名或目录名含 HDR、HDR10、杜比视界的视频">
+                          <input class="form-check-input" type="checkbox" v-model="task.include_hdr">
+                          <label class="form-check-label">HDR</label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div v-if="taskProviderOf(task) === 'quark'" class="form-group row" title="默认不勾。勾选后才转存文件名或目录名含 HDR、HDR10、杜比视界的视频">
+                    <label class="col-sm-2 col-form-label">HDR</label>
+                    <div class="col-sm-10 col-form-label">
+                      <div class="form-check">
+                        <input class="form-check-input" type="checkbox" v-model="task.include_hdr">
+                        <label class="form-check-label">转存 HDR 视频</label>
+                      </div>
                     </div>
                   </div>
                   <div v-if="taskProviderOf(task) === '115'" class="form-group row" title="默认关闭。勾选后，115 分享补不齐的缺集才从夸克下载，再上传到这个任务的保存路径">
@@ -3061,12 +3076,27 @@
                   </div>
                 </div>
               </div>
-              <div v-if="taskProviderOf(createTask.taskData) === '115'" class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件">
+              <div v-if="taskProviderOf(createTask.taskData) === '115'" class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件。HDR 默认不转存，勾选后才按分享文件名留下 HDR / 杜比视界">
                 <label class="col-sm-2 col-form-label">清晰度</label>
                 <div class="col-sm-10">
-                  <select class="form-control task-quality-select" :value="qualityPriorityOf(createTask.taskData)" @change="setQualityPriority(createTask.taskData, $event.target.value)">
-                    <option v-for="item in qualityPriorityOptions" :key="'create-priority-' + item.id" :value="item.id">{{ item.label }}</option>
-                  </select>
+                  <div class="task-quality-row">
+                    <select class="form-control task-quality-select" :value="qualityPriorityOf(createTask.taskData)" @change="setQualityPriority(createTask.taskData, $event.target.value)">
+                      <option v-for="item in qualityPriorityOptions" :key="'create-priority-' + item.id" :value="item.id">{{ item.label }}</option>
+                    </select>
+                    <div class="form-check task-hdr-check" title="默认不勾。勾选后才转存文件名或目录名含 HDR、HDR10、杜比视界的视频">
+                      <input class="form-check-input" type="checkbox" v-model="createTask.taskData.include_hdr">
+                      <label class="form-check-label">HDR</label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div v-if="taskProviderOf(createTask.taskData) === 'quark'" class="form-group row" title="默认不勾。勾选后才转存文件名或目录名含 HDR、HDR10、杜比视界的视频">
+                <label class="col-sm-2 col-form-label">HDR</label>
+                <div class="col-sm-10 col-form-label">
+                  <div class="form-check">
+                    <input class="form-check-input" type="checkbox" v-model="createTask.taskData.include_hdr">
+                    <label class="form-check-label">转存 HDR 视频</label>
+                  </div>
                 </div>
               </div>
               <div v-if="taskProviderOf(createTask.taskData) === '115'" class="form-group row" title="默认关闭。勾选后，115 分享补不齐的缺集才从夸克下载，再上传到这个任务的保存路径">
@@ -3493,6 +3523,7 @@
           use_tmdb_naming: true,
           provider: "115",
           quality_priority: "ultra",
+          include_hdr: false,
           cross_fill: false,
           transit_only: false,
           cross_sync: false,
@@ -3987,6 +4018,7 @@
             provider: "115",
             execution_mode: "auto",
             quality_priority: "ultra",
+            include_hdr: false,
             cross_fill: false,
             transit_only: false,
             cross_sync: false,
@@ -9790,6 +9822,7 @@
               if (Array.isArray(config_data.tasklist)) {
                 config_data.tasklist.forEach(task => {
                   if (task && task.cross_fill === undefined) task.cross_fill = false;
+                  if (task && task.include_hdr === undefined) task.include_hdr = false;
                 });
               }
               this.normalizeTaskSettings(config_data.task_settings || (config_data.task_settings = {}));

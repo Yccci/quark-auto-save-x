@@ -3052,6 +3052,7 @@ class Quark:
         episode_counts, media_type = _tmdb_episode_bounds(task)
         if episode_counts is not None:
             candidates = _filter_by_tmdb_episodes(candidates, task)
+        candidates = _filter_hdr_files(candidates, task)
         if not candidates:
             message = "没有读到可转存的文件"
             print(message)
@@ -3079,6 +3080,7 @@ class Quark:
                 media_type,
                 "",
                 prefer_quality=False,
+                include_hdr=_task_include_hdr(task),
             )
             if not picked:
                 continue
@@ -5802,25 +5804,29 @@ _QUALITY_PRIORITY_LABELS = {
 
 
 def _filter_by_video_qualities(file_list, task):
-    """同一集按清晰度优先级只留一份，目录和字幕仍保留。"""
+    """同一集按清晰度优先级只留一份，目录和字幕仍保留。未勾选 HDR 时先丢掉 HDR 视频。"""
     if not file_list:
         return file_list
     try:
-        from app.sdk.pan115_share import file_identity, normalize_quality_priority, resolution_preference
+        from app.sdk.pan115_share import file_identity, is_hdr_name, is_video_file, normalize_quality_priority, resolution_preference
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from app.sdk.pan115_share import file_identity, normalize_quality_priority, resolution_preference
+        from app.sdk.pan115_share import file_identity, is_hdr_name, is_video_file, normalize_quality_priority, resolution_preference
     if isinstance(task, dict):
         priority = normalize_quality_priority(task.get("quality_priority"), task.get("video_qualities"))
     else:
         priority = normalize_quality_priority(None, task)
     best = {}
     passthrough = []
+    include_hdr = bool(isinstance(task, dict) and task.get("include_hdr"))
     for item in file_list:
         if not isinstance(item, dict) or item.get("dir"):
             passthrough.append(item)
             continue
         name = str(item.get("file_name") or "")
+        context = str(item.get("context_name") or "")
+        if not include_hdr and is_video_file(name) and is_hdr_name(name, context):
+            continue
         identity = file_identity(name)
         if not identity or identity.startswith("file:"):
             passthrough.append(item)
@@ -5876,6 +5882,36 @@ def _filter_by_tmdb_episodes(file_list, task, context=""):
             print(f"  {line}")
         if len(reasons) > 12:
             print(f"  其余 {len(reasons) - 12} 个同样跳过")
+    return kept
+
+
+def _task_include_hdr(task):
+    return bool(isinstance(task, dict) and task.get("include_hdr"))
+
+
+def _filter_hdr_files(file_list, task):
+    """未勾选 HDR 时丢掉文件名或目录名带 HDR / 杜比视界的视频。"""
+    if not file_list or _task_include_hdr(task):
+        return file_list
+    try:
+        from app.sdk.pan115_share import is_hdr_name, is_subtitle_file, is_video_file
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from app.sdk.pan115_share import is_hdr_name, is_subtitle_file, is_video_file
+    kept = []
+    skipped = []
+    for item in file_list:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("file_name") or "")
+        context = str(item.get("context_name") or "")
+        if item.get("dir") or is_subtitle_file(name) or not is_video_file(name) or not is_hdr_name(name, context):
+            kept.append(item)
+            continue
+        label = f"{context}/{name}" if context and name else (name or context)
+        skipped.append(label)
+    if skipped:
+        print(f"未勾选 HDR，跳过 {len(skipped)} 个：{_join_log_names(skipped)}")
     return kept
 
 
@@ -6459,6 +6495,7 @@ def _queue_quark_cross_sync(account, task):
             "",
             "",
             prefer_quality=False,
+            include_hdr=_task_include_hdr(task),
         )
         if not chosen:
             skipped += 1
@@ -6575,6 +6612,7 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
         episode_counts, media_type = _tmdb_episode_bounds(task)
         if episode_counts is not None:
             candidates = _filter_by_tmdb_episodes(candidates, task)
+        candidates = _filter_hdr_files(candidates, task)
         naming_meta = None
         if task.get("use_tmdb_naming"):
             from app.sdk.tmdb_naming import resolve_tmdb_naming_meta
@@ -6603,6 +6641,7 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             episode_counts,
             media_type,
             task.get("quality_priority") or "",
+            include_hdr=_task_include_hdr(task),
         )
         for line in describe_cross_fill_choice(videos, existing, len(chosen), settings["max_files"], media_type):
             print(line)
@@ -6751,6 +6790,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
         print(f"任务名称: {task.get('taskname')}")
         print(f"保存路径: {task.get('savepath')}")
         print(f"清晰度: {_quality_text(task)}")
+        print(f"HDR: {'转存文件名含 HDR 的视频' if _task_include_hdr(task) else '不转存（默认）'}")
         print("网盘: 115")
         allowed, reason = _task_in_schedule(task, ignore_execution_rules)
         if not allowed:
@@ -6796,6 +6836,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
             episode_counts, media_type = _tmdb_episode_bounds(task)
             if episode_counts is not None:
                 candidates = _filter_by_tmdb_episodes(candidates, task)
+            candidates = _filter_hdr_files(candidates, task)
             if not candidates:
                 message = "没有读到可转存的文件"
                 print(message)
@@ -6811,6 +6852,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
                 episode_counts,
                 media_type,
                 task.get("quality_priority") or "",
+                include_hdr=_task_include_hdr(task),
             )
             print(f"候选文件 {len(candidates)} 个，保存目录已有 {len(existing)} 个文件，准备补 {len(chosen)} 个")
             if not chosen:
@@ -6956,6 +6998,7 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
             print(f"任务名称: {task['taskname']}")
             print(f"保存路径: {task['savepath']}")
             print("网盘: 夸克")
+            print(f"HDR: {'转存文件名含 HDR 的视频' if _task_include_hdr(task) else '不转存（默认）'}")
             # 根据命名模式显示不同信息
             if task.get("use_tmdb_naming"):
                 print("命名规则: TMDB自动命名")
