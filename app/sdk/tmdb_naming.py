@@ -323,6 +323,13 @@ def resolve_tmdb_naming_meta(task: Optional[dict], config: Optional[dict]) -> Tu
     bound = meta_from_task_binding(task)
     if bound:
         return bound, ""
+    if isinstance(task, dict) and "tmdb_id" in task:
+        try:
+            stored_id = int(task.get("tmdb_id") or 0)
+        except (TypeError, ValueError):
+            stored_id = 0
+        if stored_id <= 0:
+            return None, "已解除 TMDB 绑定"
     reason = unavailable_reason(config)
     if reason:
         return None, reason

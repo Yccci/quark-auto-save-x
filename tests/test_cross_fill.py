@@ -705,6 +705,16 @@ class CrossFillTests(unittest.TestCase):
         )
         self.assertEqual(again, [])
 
+    def test_unbound_tmdb_id_skips_auto_match(self):
+        from app.sdk.tmdb_naming import resolve_tmdb_naming_meta
+
+        meta, issue = resolve_tmdb_naming_meta(
+            {"taskname": "超级倒霉日", "tmdb_id": 0, "use_tmdb_naming": True},
+            {"tmdb": {"api_key": "x"}},
+        )
+        self.assertIsNone(meta)
+        self.assertEqual(issue, "已解除 TMDB 绑定")
+
     def test_save_mode_defaults_by_provider(self):
         from quark_auto_save import task_save_mode
 

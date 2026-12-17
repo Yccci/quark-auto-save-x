@@ -3589,6 +3589,7 @@
         tmdbBind: {
           index: null,
           target: "list",
+          task: null,
           keyword: "",
           mediaType: "tv",
           year: "",
@@ -13855,6 +13856,7 @@
           });
         },
         tmdbBindTarget() {
+          if (this.tmdbBind.task) return this.tmdbBind.task;
           if (this.tmdbBind.target === 'filemanager') return this.fileManager;
           if (this.tmdbBind.target === 'create') return this.createTask.taskData;
           if (this.tmdbBind.index !== null && this.formData.tasklist && this.formData.tasklist[this.tmdbBind.index]) {
@@ -13882,9 +13884,13 @@
         unbindTmdb() {
           const task = this.tmdbBindTarget();
           if (!task || !task.tmdb_id) return;
-          ['tmdb_id', 'tmdb_media_type', 'tmdb_title', 'tmdb_original_title', 'tmdb_year', 'tmdb_aliases', 'tmdb_episode_counts'].forEach((key) => {
-            this.$delete(task, key);
-          });
+          this.$set(task, 'tmdb_id', 0);
+          this.$set(task, 'tmdb_media_type', '');
+          this.$set(task, 'tmdb_title', '');
+          this.$set(task, 'tmdb_original_title', '');
+          this.$set(task, 'tmdb_year', '');
+          this.$set(task, 'tmdb_aliases', []);
+          this.$set(task, 'tmdb_episode_counts', {});
           if (typeof this.showToast === 'function') this.showToast('已解除 TMDB 绑定');
           $('#tmdbBindModal').modal('hide');
         },
@@ -13897,6 +13903,7 @@
           this._tmdbBindRequestId = (this._tmdbBindRequestId || 0) + 1;
           this.tmdbBind.index = null;
           this.tmdbBind.target = 'filemanager';
+          this.tmdbBind.task = this.fileManager;
           this.tmdbBind.keyword = sourceName;
           this.tmdbBind.mediaType = 'tv';
           const yearMatch = String(sourceName).match(/(19|20)\d{2}/);
@@ -13911,6 +13918,7 @@
           const source = task || {};
           this.tmdbBind.index = index;
           this.tmdbBind.target = index === -1 ? 'create' : 'list';
+          this.tmdbBind.task = source;
           this.tmdbBind.keyword = source.taskname || '';
           const contentType = source.content_type || ((source.calendar_info || {}).extracted || {}).content_type || '';
           this.tmdbBind.mediaType = contentType === 'movie' ? 'movie' : 'tv';
