@@ -9139,6 +9139,43 @@ div:has(> .collapse:not(.show)):has(+ .row.title[title^="资源搜索"]) {
 }
 
 /* --------------- 运行日志页面 --------------- */
+.runlog-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.runlog-toolbar .tasklist-filter-row {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.runlog-clear-btn.btn.btn-outline-danger {
+  width: auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 0.85rem;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (max-width: 767px) {
+  .runlog-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .runlog-toolbar .runlog-clear-btn {
+    margin-left: auto;
+  }
+}
+
 .runlog-content {
   min-height: 360px;
   max-height: calc(100vh - 146px);

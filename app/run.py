@@ -1519,6 +1519,24 @@ def get_recent_runtime_logs(limit: int = None, days: float = None) -> list:
     return logs
 
 
+def clear_runtime_log_files():
+    """清空当前运行日志和轮转备份，页面立刻变空。"""
+    path = LOG_FILE_PATH
+    if os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as fp:
+            fp.truncate(0)
+    directory = os.path.dirname(path)
+    basename = os.path.basename(path)
+    prefix = basename + "."
+    if os.path.isdir(directory):
+        for name in os.listdir(directory):
+            if not name.startswith(prefix):
+                continue
+            full = os.path.join(directory, name)
+            if os.path.isfile(full):
+                os.remove(full)
+
+
 # --------- 每日任务：在用户设置的刷新时间重算所有季的已播出集数并更新进度 ---------
 def recompute_all_seasons_aired_daily():
     logging.info(f">>> 开始执行播出集数自动刷新")
@@ -3607,6 +3625,18 @@ def api_runtime_logs():
         logs = get_recent_runtime_logs(limit=limit)
     
     return jsonify({"success": True, "logs": logs})
+
+
+@app.route("/api/runtime_logs/clear", methods=["POST"])
+def api_clear_runtime_logs():
+    if not is_login():
+        return jsonify({"success": False, "message": "未登录"}), 401
+    try:
+        clear_runtime_log_files()
+    except Exception as exc:
+        logging.warning(f"清理运行日志失败: {exc}")
+        return jsonify({"success": False, "message": str(exc) or "清理运行日志失败"})
+    return jsonify({"success": True})
 
 
 # -------------------- 追剧日历：任务提取与匹配辅助 --------------------

@@ -1146,7 +1146,8 @@
 
           <div v-if="activeTab === 'runlogs'">
             <div style="height: 20px;"></div>
-            <div class="row tasklist-filter-row" style="margin-bottom: 20px;">
+            <div class="runlog-toolbar">
+            <div class="row tasklist-filter-row">
               <div class="col-xl-4 col-lg-4 col-md-6 mb-2 mb-lg-0">
                 <div class="input-group">
                   <div class="input-group-prepend">
@@ -1192,6 +1193,8 @@
                   </div>
                 </div>
               </div>
+            </div>
+            <button type="button" class="btn btn-outline-danger btn-sm runlog-clear-btn" :disabled="runtimeLogClearing" @click="clearRuntimeLogs" title="清空全部运行日志">{{ runtimeLogClearing ? '清理中' : '一键清理' }}</button>
             </div>
             <div class="row" style="margin-bottom: 20px;">
                   <div class="col">
@@ -3570,6 +3573,7 @@
         runtimeLogLevels: ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'],
         runtimeLogPollingTimer: null,
         runtimeLogInitialized: false, // 跟踪运行日志是否已初始化（用于避免首次加载时的闪现）
+        runtimeLogClearing: false,
         taskDirs: [""],
         taskDirSelected: "",
         taskNameFilter: "",
@@ -11915,6 +11919,25 @@
             clearInterval(this.runtimeLogPollingTimer);
             this.runtimeLogPollingTimer = null;
           }
+        },
+        clearRuntimeLogs() {
+          if (this.runtimeLogClearing) return;
+          if (!window.confirm("清空全部运行日志？此操作不可恢复。")) return;
+          this.runtimeLogClearing = true;
+          axios.post("/api/runtime_logs/clear").then(response => {
+            const data = response.data || {};
+            this.runtimeLogClearing = false;
+            if (!data.success) {
+              if (typeof this.showToast === "function") this.showToast(data.message || "清理运行日志失败");
+              return;
+            }
+            this.runtimeLogs = [];
+            this.run_log = "";
+            if (typeof this.showToast === "function") this.showToast("已清理运行日志");
+          }).catch(() => {
+            this.runtimeLogClearing = false;
+            if (typeof this.showToast === "function") this.showToast("清理运行日志失败");
+          });
         },
         async runScriptNow(task_index = null) {
           if (task_index != null) {
