@@ -974,6 +974,17 @@ select.form-control.task-quality-select {
   border-radius: 8px;
 }
 
+#tmdbBindModal .btn-outline-danger {
+  width: auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 0.85rem;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .tmdb-bind-result {
   display: flex;
   gap: 12px;
