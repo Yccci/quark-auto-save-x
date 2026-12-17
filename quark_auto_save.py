@@ -3018,10 +3018,10 @@ class Quark:
         task.pop("_transfer_poll_progress_shown", None)
         task["_sync_pending"] = []
         try:
-            from app.sdk.pan115_share import choose_files_to_receive, file_allowed_by_tmdb
+            from app.sdk.pan115_share import choose_files_to_receive
         except ImportError:
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            from app.sdk.pan115_share import choose_files_to_receive, file_allowed_by_tmdb
+            from app.sdk.pan115_share import choose_files_to_receive
 
         savepath = str(task.get("savepath") or "").strip().lstrip("/")
         task["savepath"] = savepath
@@ -3042,25 +3042,16 @@ class Quark:
                 files = _collect_quark_share_files(self, url, None, use_quality=False)
                 candidates.extend(files)
                 print(f"读取分享 {_quark_share_key(url)}：{len(files)} 个文件")
+                sample = _join_log_names([item.get("file_name") for item in files])
+                if sample:
+                    print(f"该分享文件名：{sample}")
             except Exception as exc:
                 print(f"读取分享失败 {_quark_share_key(url)}: {exc}")
         if task.get("filterwords"):
             candidates = advanced_filter_files(candidates, task.get("filterwords"))
         episode_counts, media_type = _tmdb_episode_bounds(task)
         if episode_counts is not None:
-            before = len(candidates)
-            candidates = [
-                item for item in candidates
-                if item.get("dir") or file_allowed_by_tmdb(
-                    item.get("file_name") or "",
-                    episode_counts,
-                    media_type,
-                    item.get("context_name") or "",
-                )
-            ]
-            skipped = before - len(candidates)
-            if skipped:
-                print(f"按 TMDB 集数跳过 {skipped} 个文件")
+            candidates = _filter_by_tmdb_episodes(candidates, task)
         if not candidates:
             message = "没有读到可转存的文件"
             print(message)
@@ -5859,17 +5850,32 @@ def _filter_by_tmdb_episodes(file_list, task, context=""):
     if media_type != "movie" and not counts:
         return file_list
     try:
-        from app.sdk.pan115_share import file_allowed_by_tmdb
+        from app.sdk.pan115_share import tmdb_reject_reason
     except ImportError:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from app.sdk.pan115_share import file_allowed_by_tmdb
-    kept = [
-        item for item in file_list
-        if item.get("dir") or file_allowed_by_tmdb(item.get("file_name") or "", counts, media_type, context)
-    ]
-    skipped = len(file_list) - len(kept)
-    if skipped:
-        print(f"按 TMDB 集数跳过 {skipped} 个文件")
+        from app.sdk.pan115_share import tmdb_reject_reason
+    kept = []
+    reasons = []
+    for item in file_list:
+        if not isinstance(item, dict):
+            continue
+        if item.get("dir"):
+            kept.append(item)
+            continue
+        name = str(item.get("file_name") or "")
+        item_context = context or str(item.get("context_name") or "")
+        reason = tmdb_reject_reason(name, counts, media_type, item_context)
+        if not reason:
+            kept.append(item)
+            continue
+        label = f"{item_context}/{name}" if item_context and name else (name or item_context)
+        reasons.append(f"{label}：{reason}")
+    if reasons:
+        print(f"按 TMDB 集数跳过 {len(reasons)} 个文件")
+        for line in reasons[:12]:
+            print(f"  {line}")
+        if len(reasons) > 12:
+            print(f"  其余 {len(reasons) - 12} 个同样跳过")
     return kept
 
 
@@ -6109,8 +6115,10 @@ def _quark_dir_summary(entries):
     files = _quark_entry_names(entries, False)
     folders = _quark_entry_names(entries, True)
     text = f"{len(files)} 个文件，{len(folders)} 个子目录"
+    if files:
+        text += f"。文件：{_join_log_names(files)}"
     if folders:
-        text += f"（{_join_log_names(folders, 6)}）"
+        text += f"。子目录：{_join_log_names(folders, 6)}"
     return text
 
 
@@ -6497,7 +6505,6 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             describe_cross_fill_choice,
             ensure_115_save_dir,
             choose_subtitles_to_receive,
-            file_allowed_by_tmdb,
             is_cross_fill_media,
             is_subtitle_file,
             list_115_own_filenames,
@@ -6516,7 +6523,6 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             describe_cross_fill_choice,
             ensure_115_save_dir,
             choose_subtitles_to_receive,
-            file_allowed_by_tmdb,
             is_cross_fill_media,
             is_subtitle_file,
             list_115_own_filenames,
@@ -6568,19 +6574,7 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             print(f"过滤词去掉 {before_filter - len(candidates)} 个，剩余 {len(candidates)} 个")
         episode_counts, media_type = _tmdb_episode_bounds(task)
         if episode_counts is not None:
-            before = len(candidates)
-            candidates = [
-                item for item in candidates
-                if item.get("dir") or file_allowed_by_tmdb(
-                    item.get("file_name") or "",
-                    episode_counts,
-                    media_type,
-                    item.get("context_name") or "",
-                )
-            ]
-            skipped = before - len(candidates)
-            if skipped:
-                print(f"按 TMDB 集数跳过 {skipped} 个文件")
+            candidates = _filter_by_tmdb_episodes(candidates, task)
         naming_meta = None
         if task.get("use_tmdb_naming"):
             from app.sdk.tmdb_naming import resolve_tmdb_naming_meta
@@ -6726,7 +6720,6 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
         from app.sdk.pan115_share import (
             choose_files_to_receive,
             ensure_115_save_dir,
-            file_allowed_by_tmdb,
             is_115_share_url,
             list_115_own_filenames,
             receive_115_share,
@@ -6736,7 +6729,6 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
         from app.sdk.pan115_share import (
             choose_files_to_receive,
             ensure_115_save_dir,
-            file_allowed_by_tmdb,
             is_115_share_url,
             list_115_own_filenames,
             receive_115_share,
@@ -6794,25 +6786,16 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
                     )
                     candidates.extend(files)
                     print(f"读取分享 {_115_share_key(url)}：{len(files)} 个文件")
+                    sample = _join_log_names([item.get("file_name") for item in files])
+                    if sample:
+                        print(f"该分享文件名：{sample}")
                 except Exception as exc:
                     print(f"读取分享失败 {_115_share_key(url)}: {exc}")
             if task.get("filterwords"):
                 candidates = advanced_filter_files(candidates, task.get("filterwords"))
             episode_counts, media_type = _tmdb_episode_bounds(task)
             if episode_counts is not None:
-                before = len(candidates)
-                candidates = [
-                    item for item in candidates
-                    if item.get("dir") or file_allowed_by_tmdb(
-                        item.get("file_name") or "",
-                        episode_counts,
-                        media_type,
-                        item.get("context_name") or "",
-                    )
-                ]
-                skipped = before - len(candidates)
-                if skipped:
-                    print(f"按 TMDB 集数跳过 {skipped} 个文件")
+                candidates = _filter_by_tmdb_episodes(candidates, task)
             if not candidates:
                 message = "没有读到可转存的文件"
                 print(message)

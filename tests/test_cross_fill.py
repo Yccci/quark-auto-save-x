@@ -670,6 +670,16 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(issue, "")
         self.assertEqual(renamed, "庆余年 (2019) - S01E02.mkv")
 
+    def test_tmdb_reject_reason_names_the_episode(self):
+        from app.sdk.pan115_share import file_allowed_by_tmdb, tmdb_reject_reason
+
+        movie = "超级倒霉日.2026.2160p.TrueHD.7.1.4.mkv"
+        self.assertFalse(file_allowed_by_tmdb(movie, {}, "movie"))
+        self.assertIn("S01E04", tmdb_reject_reason(movie, {}, "movie"))
+        self.assertIn("电影只保留第 1 集", tmdb_reject_reason(movie, {}, "movie"))
+        self.assertEqual(tmdb_reject_reason("超级倒霉日 (2026) 4K.mkv", {}, "movie"), "")
+        self.assertIn("只有 10 集", tmdb_reject_reason("Show.S01E99.mkv", {"1": 10}, "tv"))
+
     def test_movie_keeps_one_video_and_drops_documents(self):
         from app.sdk.pan115_share import choose_files_to_receive, is_cross_fill_media
 

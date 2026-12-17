@@ -1140,26 +1140,39 @@ def normalize_episode_counts(counts) -> Dict[int, int]:
     return normalized
 
 
-def file_allowed_by_tmdb(name: str, counts, media_type: str = "", context: str = "") -> bool:
-    """按 TMDB 每季集数丢掉超出的集。没有绑定集数时不限制。"""
+def tmdb_reject_reason(name: str, counts, media_type: str = "", context: str = "") -> str:
+    """不能留的原因。空字符串表示可以留下。"""
     season, episode = parse_season_episode(name, context)
     if episode <= 0:
-        return True
+        return ""
+    shown = f"S{int(season or 1):02d}E{int(episode):02d}"
     if str(media_type or "") == "movie":
-        return episode <= 1
+        if episode <= 1:
+            return ""
+        return f"识别成 {shown}，电影只保留第 1 集"
     limits = normalize_episode_counts(counts)
     if not limits:
-        return True
+        return ""
     if season is None:
         regular = {key: value for key, value in limits.items() if key > 0}
         if len(regular) == 1:
             season = next(iter(regular))
         else:
-            return episode <= max(regular.values() or [0])
+            cap = max(regular.values() or [0])
+            if episode <= cap:
+                return ""
+            return f"识别成第 {episode} 集，超出 TMDB 最大集数 {cap}"
     limit = limits.get(int(season), 0)
     if limit <= 0:
-        return False
-    return episode <= limit
+        return f"识别成 {shown}，TMDB 没有第 {int(season)} 季"
+    if episode > limit:
+        return f"识别成 {shown}，第 {int(season)} 季只有 {limit} 集"
+    return ""
+
+
+def file_allowed_by_tmdb(name: str, counts, media_type: str = "", context: str = "") -> bool:
+    """按 TMDB 每季集数丢掉超出的集。没有绑定集数时不限制。"""
+    return tmdb_reject_reason(name, counts, media_type, context) == ""
 
 
 def is_video_file(name: str) -> bool:
