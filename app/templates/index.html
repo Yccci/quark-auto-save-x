@@ -1272,29 +1272,9 @@
                 </div>
               </div>
             </div>
-            <!-- 任务列表：类型筛选按钮和排序组件（复用追剧日历移动端样式） -->
+            <!-- 任务列表：排序组件 -->
             <div class="row mb-3 tasklist-header-row">
-              <div class="col-lg-8 col-md-6">
-                <!-- 类型筛选按钮 -->
-                <div class="calendar-category-buttons tasklist-type-filter">
-                  <button type="button"
-                          class="btn btn-outline-secondary calendar-category-btn"
-                          :class="{ active: tasklist.selectedType === 'all' }"
-                          @click="selectTasklistType('all')">
-                    全部
-                  </button>
-                  <button type="button"
-                          class="btn btn-outline-secondary calendar-category-btn"
-                          v-for="type in tasklist.contentTypes"
-                          :key="'tasklist-'+type"
-                          :class="{ active: tasklist.selectedType === type }"
-                          @click="selectTasklistType(type)">
-                    {{ getContentTypeDisplayName(type) }}
-                  </button>
-                </div>
-              </div>
-              <div class="col-lg-4 col-md-6">
-                <!-- 排序组件 -->
+              <div class="col-12">
                 <div class="tasklist-sort-controls d-flex justify-content-end">
                   <div class="tasklist-sort-wrapper">
                     <span class="tasklist-sort-pill tasklist-sort-pill-icon" title="切换排序">按</span>
@@ -3959,7 +3939,7 @@
         },
         // 任务列表：类型筛选状态
         tasklist: {
-          selectedType: (localStorage.getItem('tasklist_selected_type') || 'all'),
+          selectedType: 'all',
           contentTypes: [],
           // 任务列表视图模式：list 或 poster（默认列表视图，支持持久化）
           viewMode: (localStorage.getItem('tasklist_view_mode') === 'poster') ? 'poster' : 'list',

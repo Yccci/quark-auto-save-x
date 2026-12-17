@@ -8562,12 +8562,6 @@ div:has(> .collapse:not(.show)):has(+ .row.title[title^="资源搜索"]) {
   color: var(--focus-border-color);
 }
 
-/* 任务列表：类型筛选按钮与上方名称筛选区域的间距 */
-.tasklist-type-filter {
-  margin-top: 0px; /* 上移8px（从8px调整为0px） */
-  margin-bottom: 4px;
-}
-
 /* 排序模块内部的行容器，承载三段控件 */
 .tasklist-sort-wrapper {
   display: flex;
@@ -8665,54 +8659,18 @@ div:has(> .collapse:not(.show)):has(+ .row.title[title^="资源搜索"]) {
 
 /* 任务列表：移动端样式优化（复用追剧日历样式） */
 @media (max-width: 768px) {
-  /* 任务列表：顶部一行（类型筛选 + 排序）不换行 */
+  /* 任务列表：顶部排序一行不换行 */
   .tasklist-header-row {
     flex-wrap: nowrap !important;
     align-items: center;
-    overflow-x: auto !important; /* 整行作为滚动容器 */
+    overflow-x: auto !important;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    column-gap: 8px; /* 左右两组之间 8px 间距 */
     margin-top: 0px !important;
-    /* 去除内边距，使用遮罩实现两侧 20px 的"硬遮挡"效果（无渐变） */
     padding-left: 0;
     padding-right: 0;
-    -webkit-mask-image: linear-gradient(to right,
-      transparent 0,
-      transparent 15px,
-      black 15px,
-      black calc(100% - 15px),
-      transparent calc(100% - 15px),
-      transparent 100%
-    );
-    mask-image: linear-gradient(to right,
-      transparent 0,
-      transparent 15px,
-      black 15px,
-      black calc(100% - 15px),
-      transparent calc(100% - 15px),
-      transparent 100%
-    );
   }
   .tasklist-header-row::-webkit-scrollbar { display: none; }
-  
-  /* 两列都按内容宽度，不允许被压缩到0，通过外层行滚动 */
-  .tasklist-header-row > .col-lg-8.col-md-6,
-  .tasklist-header-row > .col-lg-4.col-md-6 {
-    flex: 0 0 auto !important;
-    width: auto !important;
-    max-width: none !important;
-  }
-  
-  /* 去除列内侧补白，避免视觉间距异常 */
-  .tasklist-header-row > .col-lg-8.col-md-6 { padding-right: 0 !important; }
-  .tasklist-header-row > .col-lg-4.col-md-6 { padding-left: 0 !important; }
-
-  /* 左侧类型筛选按钮容器：保持单行（滚动交给外层行）*/
-  .tasklist-header-row .calendar-category-buttons {
-    flex-wrap: nowrap !important;
-    margin-top: 0 !important; /* 覆盖全局 -12px，避免被遮挡 */
-  }
 
   /* 右侧排序组件容器：强制单行，超出部分横向滚动，隐藏滚动条 */
   .tasklist-sort-controls {
