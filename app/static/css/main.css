@@ -978,6 +978,16 @@ select.form-control.task-quality-select {
   flex: 0 0 auto;
 }
 
+.task-save-mode-select {
+  min-width: 4.6rem;
+  max-width: 5.4rem;
+  border-top-left-radius: 0 !important;
+  border-bottom-left-radius: 0 !important;
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+  margin-left: -1px;
+}
+
 .input-group-prepend > .save-path-preset-select {
   width: auto;
   min-width: 4.5rem;
@@ -9510,6 +9520,11 @@ body .selectable-files tbody tr:hover:not(.selected-file) .file-size-cell:not(:h
   .naming-mode-select {
     min-width: 6.2rem;
     max-width: 7.2rem;
+  }
+
+  .task-save-mode-select {
+    min-width: 4.2rem;
+    max-width: 4.8rem;
   }
 
   .pan115-qr-toolbar {

@@ -1406,6 +1406,10 @@
                             <option value="quark">夸克网盘</option>
                             <option value="115">115网盘</option>
                           </select>
+                          <select class="form-control save-path-preset-select naming-mode-select task-save-mode-select" :value="taskSaveModeOf(task)" @change="setTaskSaveMode(task, $event.target.value)" title="自动：按任务名称搜索分享并转存。手动：搜索后选一个分享再转存">
+                            <option value="auto">自动</option>
+                            <option value="manual">手动</option>
+                          </select>
                         </div>
                         <input type="text" name="taskname[]" class="form-control" v-model="task.taskname" placeholder="必填" @focus="smart_param.showSuggestions=true; focusTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)" @input="changeTaskname(task.__originalIndex !== undefined ? task.__originalIndex : index, task)">
                         <div class="dropdown-menu show task-suggestions" v-if="smart_param.showSuggestions && smart_param.index === (task.__originalIndex !== undefined ? task.__originalIndex : index) && (smart_param.taskSuggestions.success || smart_param.isSearching)">
@@ -1439,7 +1443,7 @@
                           </div>
                         </div>
                         <div class="input-group-append">
-                          <button class="btn btn-primary" type="button" @click="searchSuggestions(task.__originalIndex !== undefined ? task.__originalIndex : index, task.taskname)" :title="taskProviderOf(task) === '115' ? '搜索 115 分享并预览内容。转存仍按任务名称自动搜索' : '搜索夸克分享，从列表里选一个'">
+                          <button class="btn btn-primary" type="button" @click="searchSuggestions(task.__originalIndex !== undefined ? task.__originalIndex : index, task.taskname)" :title="taskSaveModeOf(task) === 'auto' ? '搜索分享并预览内容。转存仍按任务名称自动搜索' : '搜索分享，从列表里选一个'">
                             <i v-if="smart_param.isSearching && smart_param.index === (task.__originalIndex !== undefined ? task.__originalIndex : index)" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
                             <i v-else class="bi bi-search"></i>
                           </button>
@@ -1459,7 +1463,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="form-group row" v-if="taskProviderOf(task) !== '115'" title="支持子目录链接。搜索后从列表里选一个分享，再点转存当前文件夹写入这里">
+                  <div class="form-group row" v-if="taskSaveModeOf(task) === 'manual'" title="支持子目录链接。搜索后从列表里选一个分享，再点转存当前文件夹写入这里">
                     <label class="col-sm-2 col-form-label">分享链接</label>
                     <div class="col-sm-10">
                       <div class="input-group">
@@ -1537,7 +1541,7 @@
                       </div>
                     </div>
                   </div>
-                  <div v-if="taskProviderOf(task) === '115'" class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件。HDR 默认不转存，勾选后才按分享文件名留下 HDR / 杜比视界">
+                  <div v-if="taskProviderOf(task) === '115' || taskSaveModeOf(task) === 'auto'" class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件。HDR 默认不转存，勾选后才按分享文件名留下 HDR / 杜比视界">
                     <label class="col-sm-2 col-form-label">清晰度</label>
                     <div class="col-sm-10">
                       <div class="task-quality-row">
@@ -1551,7 +1555,7 @@
                       </div>
                     </div>
                   </div>
-                  <div v-if="taskProviderOf(task) === 'quark'" class="form-group row" title="默认不勾。勾选后才转存文件名或目录名含 HDR、HDR10、杜比视界的视频">
+                  <div v-if="taskProviderOf(task) === 'quark' && taskSaveModeOf(task) !== 'auto'" class="form-group row" title="默认不勾。勾选后才转存文件名或目录名含 HDR、HDR10、杜比视界的视频">
                     <label class="col-sm-2 col-form-label">HDR</label>
                     <div class="col-sm-10 col-form-label">
                       <div class="form-check">
@@ -2874,8 +2878,8 @@
                 下一个
               </button>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" v-if="sharePreviewOnly()" @click="startShareReceive()" :disabled="!fileSelect.fileList.length" title="把当前看到的文件夹和文件转存到 115 目录">一键转存</button>
-            <button type="button" class="btn btn-primary btn-sm" v-if="fileSelect.selectShare && !sharePreviewOnly()" @click="startQuarkShareReceive()" :disabled="!fileSelect.fileList.length" title="把当前看到的文件夹和文件转存到夸克目录">一键转存</button>
+            <button type="button" class="btn btn-primary btn-sm" v-if="fileSelect.selectShare && taskProviderOf(sharePreviewTask()) === '115'" @click="startShareReceive()" :disabled="!fileSelect.fileList.length" title="把当前看到的文件夹和文件转存到 115 目录">一键转存</button>
+            <button type="button" class="btn btn-primary btn-sm" v-if="fileSelect.selectShare && taskProviderOf(sharePreviewTask()) !== '115'" @click="startQuarkShareReceive()" :disabled="!fileSelect.fileList.length" title="把当前看到的文件夹和文件转存到夸克目录">一键转存</button>
             <button type="button" class="btn btn-primary btn-sm" v-if="!sharePreviewOnly()" @click="fileSelect.shareReceive ? confirmShareReceive() : selectCurrentFolder()">
               <span v-if="fileSelect.shareReceive">转存到当前文件夹</span>
               <span v-else-if="fileManager.extract.selectExtractFolderMode">解压到当前文件夹</span>
@@ -2945,6 +2949,10 @@
                         <option value="quark">夸克网盘</option>
                         <option value="115">115网盘</option>
                       </select>
+                      <select class="form-control save-path-preset-select naming-mode-select task-save-mode-select" :value="taskSaveModeOf(createTask.taskData)" @change="setTaskSaveMode(createTask.taskData, $event.target.value)" title="自动：按任务名称搜索分享并转存。手动：搜索后选一个分享再转存">
+                        <option value="auto">自动</option>
+                        <option value="manual">手动</option>
+                      </select>
                     </div>
                     <input type="text" name="taskname[]" class="form-control" v-model="createTask.taskData.taskname" placeholder="必填" @focus="smart_param.showSuggestions=true; focusTaskname(-1, createTask.taskData)" @input="changeTaskname(-1, createTask.taskData)">
                     <div class="dropdown-menu show task-suggestions" v-if="smart_param.showSuggestions && smart_param.index === -1 && (smart_param.taskSuggestions.success || smart_param.isSearching)">
@@ -2978,7 +2986,7 @@
                       </div>
                     </div>
                     <div class="input-group-append">
-                      <button class="btn btn-primary" type="button" @click="searchSuggestions(-1, createTask.taskData.taskname)" :title="taskProviderOf(createTask.taskData) === '115' ? '搜索 115 分享并预览内容。转存仍按任务名称自动搜索' : '搜索夸克分享，从列表里选一个'">
+                      <button class="btn btn-primary" type="button" @click="searchSuggestions(-1, createTask.taskData.taskname)" :title="taskSaveModeOf(createTask.taskData) === 'auto' ? '搜索分享并预览内容。转存仍按任务名称自动搜索' : '搜索分享，从列表里选一个'">
                         <i v-if="smart_param.isSearching && smart_param.index === -1" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></i>
                         <i v-else class="bi bi-search"></i>
                       </button>
@@ -2998,7 +3006,7 @@
                   </div>
                 </div>
               </div>
-              <div class="form-group row" v-if="taskProviderOf(createTask.taskData) !== '115'" title="支持子目录链接。搜索后从列表里选一个分享，再点转存当前文件夹写入这里">
+              <div class="form-group row" v-if="taskSaveModeOf(createTask.taskData) === 'manual'" title="支持子目录链接。搜索后从列表里选一个分享，再点转存当前文件夹写入这里">
                 <label class="col-sm-2 col-form-label">分享链接</label>
                 <div class="col-sm-10">
                   <div class="input-group">
@@ -3076,7 +3084,7 @@
                   </div>
                 </div>
               </div>
-              <div v-if="taskProviderOf(createTask.taskData) === '115'" class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件。HDR 默认不转存，勾选后才按分享文件名留下 HDR / 杜比视界">
+              <div v-if="taskProviderOf(createTask.taskData) === '115' || taskSaveModeOf(createTask.taskData) === 'auto'" class="form-group row" title="同一集有多个清晰度时按这个顺序挑选。没有排在前面的清晰度时，继续用后面的分辨率。相同分辨率留更大的文件。HDR 默认不转存，勾选后才按分享文件名留下 HDR / 杜比视界">
                 <label class="col-sm-2 col-form-label">清晰度</label>
                 <div class="col-sm-10">
                   <div class="task-quality-row">
@@ -3090,7 +3098,7 @@
                   </div>
                 </div>
               </div>
-              <div v-if="taskProviderOf(createTask.taskData) === 'quark'" class="form-group row" title="默认不勾。勾选后才转存文件名或目录名含 HDR、HDR10、杜比视界的视频">
+              <div v-if="taskProviderOf(createTask.taskData) === 'quark' && taskSaveModeOf(createTask.taskData) !== 'auto'" class="form-group row" title="默认不勾。勾选后才转存文件名或目录名含 HDR、HDR10、杜比视界的视频">
                 <label class="col-sm-2 col-form-label">HDR</label>
                 <div class="col-sm-10 col-form-label">
                   <div class="form-check">
@@ -3522,6 +3530,7 @@
           use_episode_naming: false,
           use_tmdb_naming: true,
           provider: "115",
+          save_mode: "auto",
           quality_priority: "ultra",
           include_hdr: false,
           cross_fill: false,
@@ -4016,6 +4025,7 @@
             startfid: "",
             shareurl_ban: null,
             provider: "115",
+            save_mode: "auto",
             execution_mode: "auto",
             quality_priority: "ultra",
             include_hdr: false,
@@ -9823,6 +9833,9 @@
                 config_data.tasklist.forEach(task => {
                   if (task && task.cross_fill === undefined) task.cross_fill = false;
                   if (task && task.include_hdr === undefined) task.include_hdr = false;
+                  if (task && task.save_mode !== 'auto' && task.save_mode !== 'manual') {
+                    task.save_mode = task.provider === '115' ? 'auto' : 'manual';
+                  }
                 });
               }
               this.normalizeTaskSettings(config_data.task_settings || (config_data.task_settings = {}));
@@ -10093,6 +10106,7 @@
             }
           }
           newTask.provider = '115';
+          newTask.save_mode = 'auto';
           newTask.execution_mode = 'auto';
           this.applyDefaultTaskNaming(newTask);
 
@@ -13038,7 +13052,12 @@
         sharePreviewOnly() {
           const index = this.fileSelect.index;
           const task = index === -1 ? this.createTask.taskData : (this.formData.tasklist || [])[index];
-          return !!(this.fileSelect.selectShare && task && this.taskProviderOf(task) === '115');
+          return !!(this.fileSelect.selectShare && task && this.taskSaveModeOf(task) === 'auto');
+        },
+        sharePreviewTask() {
+          const index = this.fileSelect.index;
+          if (index === -1) return this.createTask.taskData;
+          return (this.formData.tasklist || [])[index];
         },
         sharePreviewReady(task) {
           if (task && this.taskProviderOf(task) === '115' && !String(this.formData.cookie_115 || '').trim()) {
@@ -13078,7 +13097,7 @@
           this.fileSelect.crossSyncPath = false;
           if (!this.sharePreviewReady(task)) return;
           if (!String(shareurl || (task && task.shareurl) || '').trim()) {
-            this.showToast('这个任务按名称自动搜索，没有单独的分享可以预览');
+            this.showToast(this.taskSaveModeOf(task) === 'auto' ? '这个任务按名称自动搜索，没有单独的分享可以预览' : '请先搜索并选择一个分享');
             return;
           }
           this.fileSelect.selectShare = true;
@@ -13687,6 +13706,15 @@
         },
         taskProviderOf(task) {
           return task && task.provider === '115' ? '115' : 'quark';
+        },
+        taskSaveModeOf(task) {
+          const value = String((task && task.save_mode) || '').trim().toLowerCase();
+          if (value === 'auto' || value === 'manual') return value;
+          return this.taskProviderOf(task) === '115' ? 'auto' : 'manual';
+        },
+        setTaskSaveMode(task, value) {
+          if (!task) return;
+          this.$set(task, 'save_mode', value === 'manual' ? 'manual' : 'auto');
         },
         setTaskProvider(task, provider) {
           if (!task) return;

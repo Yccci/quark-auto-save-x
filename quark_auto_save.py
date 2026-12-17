@@ -3013,7 +3013,7 @@ class Quark:
             return False
 
     def do_save_task(self, task):
-        """只用任务里选中的那一个夸克分享，补保存目录里还没有的集。"""
+        """夸克转存。自动按任务名搜索分享，手动只用选中的那一条。"""
         self._transfer_poll_ui_done = False
         task.pop("_transfer_poll_progress_shown", None)
         task["_sync_pending"] = []
@@ -3028,18 +3028,22 @@ class Quark:
         if not savepath:
             print("保存路径为空，跳过")
             return False
+        auto_mode = task_save_mode(task) == "auto"
         manual = (task.get("shareurl") or "").strip()
-        urls = _pick_share_urls([manual], [], _is_quark_share_url, _quark_share_key)
+        searched = _search_share_urls(task.get("taskname"), "quark") if auto_mode else []
+        urls = _pick_share_urls([manual] if manual else [], searched, _is_quark_share_url, _quark_share_key)
         if not urls:
-            message = "请先搜索并选择一个夸克分享"
+            message = "没有找到可转存的夸克分享" if auto_mode else "请先搜索并选择一个夸克分享"
             print(message)
             add_notify(f"《{task.get('taskname')}》{message}\n")
             return False
+        print(f"转存方式: {'自动搜索' if auto_mode else '手动'}")
         print(f"候选分享 {len(urls)} 个")
         candidates = []
+        quality = (task.get("quality_priority") or task.get("video_qualities")) if auto_mode else None
         for url in urls:
             try:
-                files = _collect_quark_share_files(self, url, None, use_quality=False)
+                files = _collect_quark_share_files(self, url, quality, use_quality=auto_mode)
                 candidates.extend(files)
                 print(f"读取分享 {_quark_share_key(url)}：{len(files)} 个文件")
                 sample = _join_log_names([item.get("file_name") for item in files])
@@ -3075,11 +3079,11 @@ class Quark:
             picked = choose_files_to_receive(
                 items,
                 existing,
-                None,
+                task.get("video_qualities") if auto_mode else None,
                 episode_counts,
                 media_type,
-                "",
-                prefer_quality=False,
+                (task.get("quality_priority") or "") if auto_mode else "",
+                prefer_quality=auto_mode,
                 include_hdr=_task_include_hdr(task),
             )
             if not picked:
@@ -5915,6 +5919,14 @@ def _filter_hdr_files(file_list, task):
     return kept
 
 
+def task_save_mode(task):
+    """自动：按任务名搜索分享。手动：只用选中的那条分享。缺省时 115 自动、夸克手动。"""
+    value = str((task or {}).get("save_mode") or "").strip().lower()
+    if value in ("auto", "manual"):
+        return value
+    return "auto" if str((task or {}).get("provider") or "") == "115" else "manual"
+
+
 def _tmdb_episode_bounds(task):
     if not isinstance(task, dict):
         return None, ""
@@ -6792,6 +6804,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
         print(f"清晰度: {_quality_text(task)}")
         print(f"HDR: {'转存文件名含 HDR 的视频' if _task_include_hdr(task) else '不转存（默认）'}")
         print("网盘: 115")
+        print(f"转存方式: {'自动搜索' if task_save_mode(task) == 'auto' else '手动'}")
         allowed, reason = _task_in_schedule(task, ignore_execution_rules)
         if not allowed:
             print(reason)
@@ -6805,10 +6818,14 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
             _run_task_cross_fill(task, cookie, rate, quark_account)
 
         try:
-            searched = _search_share_urls(task.get("taskname"), "115")
-            urls = _pick_share_urls([], searched, is_115_share_url, _115_share_key)
+            auto_mode = task_save_mode(task) == "auto"
+            if auto_mode:
+                searched = _search_share_urls(task.get("taskname"), "115")
+                urls = _pick_share_urls([], searched, is_115_share_url, _115_share_key)
+            else:
+                urls = _pick_share_urls([task.get("shareurl")], [], is_115_share_url, _115_share_key)
             if not urls:
-                message = "没有找到可转存的 115 分享"
+                message = "没有找到可转存的 115 分享" if auto_mode else "请先搜索并选择一个 115 分享"
                 print(message)
                 add_notify(f"《{task.get('taskname')}》{message}\n")
                 fill_from_quark()
@@ -6998,6 +7015,9 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
             print(f"任务名称: {task['taskname']}")
             print(f"保存路径: {task['savepath']}")
             print("网盘: 夸克")
+            print(f"转存方式: {'自动搜索' if task_save_mode(task) == 'auto' else '手动'}")
+            if task_save_mode(task) == "auto":
+                print(f"清晰度: {_quality_text(task)}")
             print(f"HDR: {'转存文件名含 HDR 的视频' if _task_include_hdr(task) else '不转存（默认）'}")
             # 根据命名模式显示不同信息
             if task.get("use_tmdb_naming"):

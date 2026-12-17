@@ -705,6 +705,14 @@ class CrossFillTests(unittest.TestCase):
         )
         self.assertEqual(again, [])
 
+    def test_save_mode_defaults_by_provider(self):
+        from quark_auto_save import task_save_mode
+
+        self.assertEqual(task_save_mode({"provider": "115"}), "auto")
+        self.assertEqual(task_save_mode({"provider": "quark"}), "manual")
+        self.assertEqual(task_save_mode({"provider": "115", "save_mode": "manual"}), "manual")
+        self.assertEqual(task_save_mode({"provider": "quark", "save_mode": "auto"}), "auto")
+
     def test_hdr_opt_in_skips_hdr_filenames_until_checked(self):
         from app.sdk.pan115_share import choose_files_to_receive, is_hdr_name
 
