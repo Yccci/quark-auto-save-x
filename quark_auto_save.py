@@ -3045,10 +3045,7 @@ class Quark:
             try:
                 files = _collect_quark_share_files(self, url, quality, use_quality=auto_mode)
                 candidates.extend(files)
-                print(f"读取分享 {_quark_share_key(url)}：{len(files)} 个文件")
-                sample = _join_log_names([item.get("file_name") for item in files])
-                if sample:
-                    print(f"该分享文件名：{sample}")
+                _log_share_read(_quark_share_key(url), files)
             except Exception as exc:
                 print(f"读取分享失败 {_quark_share_key(url)}: {exc}")
         if task.get("filterwords"):
@@ -6073,8 +6070,10 @@ def _collect_115_share_files(share_url, cookie, rate, cache_ttl, qualities, star
     detail = fetch(share_url)
     entries = list(detail.get("list") or [])
     parsed = parse_115_share_url(share_url)
+    entered_folder = ""
     if str(parsed.get("cid") or "0") == "0" and len(entries) == 1 and entries[0].get("dir"):
         folder = entries[0]
+        entered_folder = str(folder.get("file_name") or "").strip()
         share_url = _115_child_share_url(share_url, folder.get("fid"), folder.get("file_name"))
         detail = fetch(share_url)
         entries = list(detail.get("list") or [])
@@ -6082,7 +6081,7 @@ def _collect_115_share_files(share_url, cookie, rate, cache_ttl, qualities, star
         start_index = next((i for i, item in enumerate(entries) if str(item.get("fid") or "") == str(startfid)), None)
         if start_index is not None:
             entries = entries[start_index:]
-    files = _115_take_files(entries, share_url)
+    files = _115_take_files(entries, share_url, entered_folder)
     folders = [item for item in entries if isinstance(item, dict) and item.get("dir")]
     folders.sort(key=lambda item: (_115_dir_rank(item.get("file_name"), qualities), str(item.get("file_name") or "")))
     nested_budget = _115_SUBDIR_LIMIT
@@ -6131,17 +6130,6 @@ def _quark_list_dir(account, pwd_id, stoken, pdir_fid):
     return list(detail.get("list") or [])
 
 
-def _quark_entry_names(entries, directories=False):
-    names = []
-    for item in entries or []:
-        if not isinstance(item, dict) or bool(item.get("dir")) != directories:
-            continue
-        name = str(item.get("file_name") or "").strip()
-        if name:
-            names.append(name)
-    return names
-
-
 def _join_log_names(names, limit=8):
     shown = []
     for name in names or []:
@@ -6159,15 +6147,30 @@ def _join_log_names(names, limit=8):
     return text
 
 
-def _quark_dir_summary(entries):
-    files = _quark_entry_names(entries, False)
-    folders = _quark_entry_names(entries, True)
-    text = f"{len(files)} 个文件，{len(folders)} 个子目录"
-    if files:
-        text += f"。文件：{_join_log_names(files)}"
+def _share_read_summary(share_key, files):
+    items = [item for item in (files or []) if isinstance(item, dict)]
+    folders = []
+    names = []
+    for item in items:
+        folder = str(item.get("context_name") or "").strip()
+        if folder:
+            top = folder.split("/")[0].strip()
+            if top and top not in folders:
+                folders.append(top)
+        name = str(item.get("file_name") or "").strip()
+        if name:
+            names.append(name)
+    bits = [f"{len(items)} 个文件"]
     if folders:
-        text += f"。子目录：{_join_log_names(folders, 6)}"
-    return text
+        bits.insert(0, f"{len(folders)} 个文件夹 {_join_log_names(folders, 4)}")
+    sample = _join_log_names(names, 6)
+    if sample:
+        bits.append(sample)
+    return f"分享 {share_key}：{'，'.join(bits)}"
+
+
+def _log_share_read(share_key, files):
+    print(_share_read_summary(share_key, files))
 
 
 def _collect_quark_folder_tree(account, pwd_id, stoken, folders, share_url, parent, depth=0):
@@ -6184,7 +6187,6 @@ def _collect_quark_folder_tree(account, pwd_id, stoken, folders, share_url, pare
             continue
         relative = f"{parent}/{name}" if parent else name
         child_entries = _quark_list_dir(account, pwd_id, stoken, folder.get("fid"))
-        print(f"子目录 {relative}：{_quark_dir_summary(child_entries)}")
         files.extend(_quark_take_files(child_entries, pwd_id, stoken, share_url, relative))
         nested = [item for item in child_entries if isinstance(item, dict) and item.get("dir")]
         files.extend(_collect_quark_folder_tree(account, pwd_id, stoken, nested, share_url, relative, depth + 1))
@@ -6200,12 +6202,11 @@ def _collect_quark_share_files(account, share_url, quality_priority, startfid=""
         raise RuntimeError(str(stoken or "分享失效"))
     pdir = pdir_fid or "0"
     entries = _quark_list_dir(account, pwd_id, stoken, pdir)
-    print(f"分享当前目录：{_quark_dir_summary(entries)}")
+    entered_folder = ""
     if str(pdir) in ("0", "") and len(entries) == 1 and entries[0].get("dir"):
         folder = entries[0]
-        print(f"根目录只有文件夹 {folder.get('file_name')}，进入后再读")
+        entered_folder = str(folder.get("file_name") or "").strip()
         entries = _quark_list_dir(account, pwd_id, stoken, folder.get("fid"))
-        print(f"进入 {folder.get('file_name')}：{_quark_dir_summary(entries)}")
     if startfid:
         start_index = next(
             (i for i, item in enumerate(entries) if str(item.get("fid") or "") == str(startfid)),
@@ -6214,7 +6215,7 @@ def _collect_quark_share_files(account, share_url, quality_priority, startfid=""
         if start_index is not None:
             print(f"从起始文件序号 {start_index + 1} 开始，跳过前面 {start_index} 项")
             entries = entries[start_index:]
-    files = _quark_take_files(entries, pwd_id, stoken, share_url)
+    files = _quark_take_files(entries, pwd_id, stoken, share_url, entered_folder)
     folders = [item for item in entries if isinstance(item, dict) and item.get("dir")]
     if not use_quality:
         files.extend(_collect_quark_folder_tree(account, pwd_id, stoken, folders, share_url, ""))
@@ -6233,7 +6234,6 @@ def _collect_quark_share_files(account, share_url, quality_priority, startfid=""
     for folder in folders[:_115_SUBDIR_LIMIT]:
         child_entries = _quark_list_dir(account, pwd_id, stoken, folder.get("fid"))
         files.extend(_quark_take_files(child_entries, pwd_id, stoken, share_url, folder.get("file_name")))
-        print(f"子目录 {folder.get('file_name')}：{_quark_dir_summary(child_entries)}")
         season_folders = [
             item for item in child_entries
             if isinstance(item, dict) and item.get("dir") and _SEASON_DIR_RE.search(str(item.get("file_name") or ""))
@@ -6246,7 +6246,6 @@ def _collect_quark_share_files(account, share_url, quality_priority, startfid=""
             nested_budget -= 1
             season_entries = _quark_list_dir(account, pwd_id, stoken, season.get("fid"))
             files.extend(_quark_take_files(season_entries, pwd_id, stoken, share_url, season.get("file_name")))
-            print(f"季目录 {season.get('file_name')}：{_quark_dir_summary(season_entries)}")
         if skipped_seasons:
             print(f"季目录未读 {len(skipped_seasons)} 个：{_join_log_names(skipped_seasons)}")
     return files
@@ -6605,16 +6604,7 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
                     task.get("quality_priority") or task.get("video_qualities"),
                 )
                 candidates.extend(files)
-                video_count = sum(
-                    1 for item in files
-                    if str(item.get("file_name") or "").lower().endswith(
-                        (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".m4v", ".webm", ".ts", ".rmvb")
-                    )
-                )
-                print(f"读取夸克分享 {_quark_share_key(url)}：{len(files)} 个文件，视频 {video_count} 个")
-                sample = _join_log_names([item.get("file_name") for item in files])
-                if sample:
-                    print(f"该分享文件名：{sample}")
+                _log_share_read(_quark_share_key(url), files)
             except Exception as exc:
                 print(f"读取夸克分享失败 {_quark_share_key(url)}: {exc}")
         if task.get("filterwords"):
@@ -6842,10 +6832,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
                         task.get("quality_priority") or task.get("video_qualities"),
                     )
                     candidates.extend(files)
-                    print(f"读取分享 {_115_share_key(url)}：{len(files)} 个文件")
-                    sample = _join_log_names([item.get("file_name") for item in files])
-                    if sample:
-                        print(f"该分享文件名：{sample}")
+                    _log_share_read(_115_share_key(url), files)
                 except Exception as exc:
                     print(f"读取分享失败 {_115_share_key(url)}: {exc}")
             if task.get("filterwords"):

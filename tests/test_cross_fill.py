@@ -882,6 +882,19 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(show_issue, "")
         self.assertEqual(show_folder, "庆余年 (2019)")
 
+    def test_share_read_log_is_one_line(self):
+        from quark_auto_save import _share_read_summary
+
+        line = _share_read_summary("0e95e6cbb9fb", [
+            {"file_name": "fanart.jpg", "context_name": "超级倒霉日 (2026)"},
+            {"file_name": "poster.jpg", "context_name": "超级倒霉日 (2026)"},
+            {"file_name": "Bad Day (2026).mkv", "context_name": "超级倒霉日 (2026)"},
+        ])
+        self.assertEqual(
+            line,
+            "分享 0e95e6cbb9fb：1 个文件夹 超级倒霉日 (2026)，3 个文件，fanart.jpg、poster.jpg、Bad Day (2026).mkv",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
