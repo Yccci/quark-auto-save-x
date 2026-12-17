@@ -6792,7 +6792,7 @@ def _run_115_save_tasks(tasklist, ignore_execution_rules=False, quark_account=No
         print(f"任务名称: {task.get('taskname')}")
         print(f"保存路径: {task.get('savepath')}")
         print(f"清晰度: {_quality_text(task)}")
-        print(f"HDR: {'转存文件名含 HDR 的视频' if _task_include_hdr(task) else '不转存（默认）'}")
+        print(f"HDR: {'是' if _task_include_hdr(task) else '否'}")
         print("网盘: 115")
         print(f"转存方式: {'自动搜索' if task_save_mode(task) == 'auto' else '手动'}")
         allowed, reason = _task_in_schedule(task, ignore_execution_rules)
@@ -7005,7 +7005,7 @@ def do_save(account, tasklist=[], ignore_execution_rules=False):
             print(f"转存方式: {'自动搜索' if task_save_mode(task) == 'auto' else '手动'}")
             if task_save_mode(task) == "auto":
                 print(f"清晰度: {_quality_text(task)}")
-            print(f"HDR: {'转存文件名含 HDR 的视频' if _task_include_hdr(task) else '不转存（默认）'}")
+            print(f"HDR: {'是' if _task_include_hdr(task) else '否'}")
             # 根据命名模式显示不同信息
             if task.get("use_tmdb_naming"):
                 print("命名规则: TMDB自动命名")
