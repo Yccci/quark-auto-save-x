@@ -6610,7 +6610,7 @@ def _run_task_cross_fill(task, cookie, rate, quark_account):
             media_type,
             task.get("quality_priority") or "",
         )
-        for line in describe_cross_fill_choice(videos, existing, len(chosen), settings["max_files"]):
+        for line in describe_cross_fill_choice(videos, existing, len(chosen), settings["max_files"], media_type):
             print(line)
         chosen = limit_cross_fill_files(chosen, settings["max_files"])
         chosen_subtitles = choose_subtitles_to_receive(subtitles, chosen, existing)

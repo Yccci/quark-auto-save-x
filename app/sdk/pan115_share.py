@@ -927,6 +927,7 @@ _QUALITY_PRIORITY_ALIASES = {
     "480p": "sd",
 }
 _SUBTITLE_EXTS = (".srt", ".ass", ".ssa", ".sub", ".idx", ".sup")
+_VIDEO_EXTS = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".m4v", ".webm", ".ts", ".rmvb", ".mpg", ".mpeg", ".3gp", ".f4v")
 _SIDECAR_EXTS = _SUBTITLE_EXTS + (".nfo", ".jpg", ".jpeg", ".png", ".webp", ".txt")
 _SUBTITLE_LANGS = (
     ("zh-hans", "chs"),
@@ -1161,10 +1162,16 @@ def file_allowed_by_tmdb(name: str, counts, media_type: str = "", context: str =
     return episode <= limit
 
 
-def file_identity(name: str, context: str = "") -> str:
+def is_video_file(name: str) -> bool:
+    return str(name or "").lower().endswith(_VIDEO_EXTS)
+
+
+def file_identity(name: str, context: str = "", media_type: str = "") -> str:
     lower = str(name or "").lower()
     if lower.endswith(_SIDECAR_EXTS):
         return "file:" + lower
+    if str(media_type or "") == "movie" and is_video_file(name):
+        return "movie"
     key = episode_key(name, context)
     if key:
         return "ep:" + key
@@ -1206,9 +1213,9 @@ def subtitle_match_key(name: str, context: str = "") -> str:
 
 
 def is_cross_fill_media(name: str) -> bool:
-    """跨盘补源的正片。字幕单独处理，图片和 NCED 不下载。"""
+    """跨盘补源的正片。只收视频，字幕单独处理，文档、图片和 NCED 不下载。"""
     text = str(name or "").strip()
-    if not text or text.lower().endswith(_SIDECAR_EXTS):
+    if not is_video_file(text):
         return False
     if _EXTRA_MEDIA_RE.search(text):
         return False
@@ -1261,9 +1268,9 @@ def choose_subtitles_to_receive(subtitles, videos, existing_names) -> List[dict]
     return picked
 
 
-def describe_cross_fill_choice(candidates, existing_names, missing_count=0, max_files=1) -> List[str]:
+def describe_cross_fill_choice(candidates, existing_names, missing_count=0, max_files=1, media_type: str = "") -> List[str]:
     """说明候选文件为什么被留下或跳过，只用于日志，不改变筛选结果。"""
-    existing = {file_identity(name) for name in (existing_names or []) if file_identity(name)}
+    existing = {file_identity(name, "", media_type) for name in (existing_names or []) if file_identity(name, "", media_type)}
     video_exts = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".m4v", ".webm", ".ts", ".rmvb")
     videos = []
     unrecognized = []
@@ -1279,7 +1286,7 @@ def describe_cross_fill_choice(candidates, existing_names, missing_count=0, max_
         label = f"{context}/{name}" if context else name
         if name.lower().endswith(video_exts):
             videos.append(label)
-        identity = file_identity(name, context)
+        identity = file_identity(name, context, media_type)
         grouped.setdefault(identity or "(空)", []).append(label)
         key = episode_key(name, context)
         if not key:
@@ -1356,16 +1363,18 @@ def choose_files_to_receive(
 ) -> List[dict]:
     """同一集只留一份。按清晰度优先级排序，相同分辨率留更大的文件。"""
     priority = normalize_quality_priority(quality_priority, qualities) if prefer_quality else ""
-    existing = {file_identity(name) for name in (existing_names or []) if file_identity(name)}
+    existing = {file_identity(name, "", media_type) for name in (existing_names or []) if file_identity(name, "", media_type)}
     best = {}
     for item in candidates or []:
         if not isinstance(item, dict) or item.get("dir"):
             continue
         name = str(item.get("file_name") or "")
         context = str(item.get("context_name") or "")
+        if str(media_type or "") == "movie" and (not is_video_file(name) or _EXTRA_MEDIA_RE.search(name)):
+            continue
         if not name or not file_allowed_by_tmdb(name, episode_counts, media_type, context):
             continue
-        identity = file_identity(name, context)
+        identity = file_identity(name, context, media_type)
         if not identity or identity in existing:
             continue
         rank = resolution_preference(name, priority) if prefer_quality else 0

@@ -599,6 +599,8 @@ class CrossFillTests(unittest.TestCase):
         self.assertEqual(episode_key("[Ygm] GOSICK [03][Ma10p_2160p][x265_flac_ass].mkv"), "S01E03")
         self.assertFalse(is_cross_fill_media("[Ygm] GOSICK [NCED02][Ma10p_2160p][x265_flac].mkv"))
         self.assertFalse(is_cross_fill_media("GOSICK 03.ass"))
+        self.assertFalse(is_cross_fill_media("夸克网盘免费扩容获得SIVP.docx"))
+        self.assertFalse(is_cross_fill_media("🔥直接点我：获取资源文档，加V群，每天更新.md"))
         self.assertEqual(episode_key("GOSICK 03.chs.ass"), "S01E03")
         media = [
             item for item in [
@@ -667,6 +669,31 @@ class CrossFillTests(unittest.TestCase):
         )
         self.assertEqual(issue, "")
         self.assertEqual(renamed, "庆余年 (2019) - S01E02.mkv")
+
+    def test_movie_keeps_one_video_and_drops_documents(self):
+        from app.sdk.pan115_share import choose_files_to_receive, is_cross_fill_media
+
+        files = [
+            {"file_name": "超级倒霉日.2026.1080p.mp4", "size": 800},
+            {"file_name": "Bad.Day.2026.2160p.mkv", "size": 4000},
+            {"file_name": "夸克网盘免费扩容获得SIVP.docx", "size": 20},
+            {"file_name": "🔥直接点我：获取资源文档，加V群，每天更新.md", "size": 5},
+            {"file_name": "sample.trailer.mkv", "size": 30},
+        ]
+        media = [item for item in files if is_cross_fill_media(item["file_name"])]
+        self.assertEqual(
+            [item["file_name"] for item in media],
+            ["超级倒霉日.2026.1080p.mp4", "Bad.Day.2026.2160p.mkv"],
+        )
+        chosen = choose_files_to_receive(files, [], media_type="movie", quality_priority="ultra")
+        self.assertEqual([item["file_name"] for item in chosen], ["Bad.Day.2026.2160p.mkv"])
+        again = choose_files_to_receive(
+            files,
+            ["超级倒霉日 (2026).mkv"],
+            media_type="movie",
+            quality_priority="ultra",
+        )
+        self.assertEqual(again, [])
 
     def test_multi_season_show_gets_a_season_folder(self):
         from app.sdk.tmdb_naming import (
